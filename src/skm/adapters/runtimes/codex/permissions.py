@@ -122,7 +122,7 @@ def render_codex_config_toml(request: AgentRequest, *, proxy_bridge: LocalProxyB
     if request.config_mode == "isolated":
         lines.append('cli_auth_credentials_store = "file"')
     network_access = codex_network_access(request, proxy_bridge)
-    if not network_access and not (request.permissions.tools & _NETWORK_TOOLS):
+    if not (network_access and bool(request.permissions.tools & _NETWORK_TOOLS)):
         lines.append('web_search = "disabled"')
     lines.extend(("", "[sandbox_workspace_write]", f"network_access = {str(network_access).lower()}"))
     network = request.permissions.network
@@ -226,8 +226,10 @@ def render_permission_flags(
     if request.permissions.network.mode == "allowlist":
         flags.append("--strict-config")
     if request.config_mode == "inherit":
-        enabled = str(codex_network_access(request, proxy_bridge)).lower()
-        flags.extend(("-c", f"sandbox_workspace_write.network_access={enabled}"))
+        net_ok = codex_network_access(request, proxy_bridge)
+        flags.extend(("-c", f"sandbox_workspace_write.network_access={str(net_ok).lower()}"))
+        if not (net_ok and bool(request.permissions.tools & _NETWORK_TOOLS)):
+            flags.extend(("-c", 'web_search="disabled"'))
     if proxy_bridge is not None:
         proxy_env: dict[str, str] = {}
         apply_proxy_env(proxy_env, proxy_bridge)

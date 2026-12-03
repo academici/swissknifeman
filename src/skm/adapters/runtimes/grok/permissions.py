@@ -25,6 +25,7 @@ READ_ONLY_DISALLOWED_TOOLS: Final[tuple[str, ...]] = (
 )
 
 _SAFE_PROG_RE: Final = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+_NETWORK_TOOLS: Final = frozenset({"WebSearch", "WebFetch", "web_search", "web_fetch"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,9 @@ def render_permission_flags(request: AgentRequest) -> RenderedPermissions:
     (``landlock`` or ``container``), enforced in ``launch.build_launch_plan`` before spawn.
     """
     writable = bool(request.permissions.fs_write.allow)
-    disable_web_search = request.permissions.network.mode == "none"
+    disable_web_search = request.permissions.network.mode == "none" or not bool(
+        request.permissions.tools & _NETWORK_TOOLS
+    )
 
     flags: list[str] = ["--permission-mode", "bypassPermissions"]
     if not writable:

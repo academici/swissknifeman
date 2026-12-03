@@ -119,6 +119,12 @@ def test_failed_unavailable_or_empty_checks_never_report_success(monkeypatch, ca
     assert "Selected preflight checks passed" not in capsys.readouterr().out
 
 
+def test_pack_changes_trigger_pack_compile_check(tmp_path: Path) -> None:
+    pack_file = _file(tmp_path, "resources/packs/demo/pack.toml")
+    checks = check_touched.check_commands(tmp_path, (pack_file,))
+    assert any(command[3:] == ("skm", "pack", "compile", "--check") for command in checks)
+
+
 def test_python_changes_keep_the_generated_source_index_in_sync(tmp_path: Path) -> None:
     product = _file(tmp_path, "src/skm/kernel/example.py")
     checks = check_touched.check_commands(tmp_path, (product,))

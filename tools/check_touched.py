@@ -98,6 +98,8 @@ def check_commands(root: Path, paths: Sequence[str]) -> list[tuple[str, ...]]:
         for path in paths
     ):
         commands.append((*_UV, "python", "tools/check_skills.py"))
+    if full_static or any(path.startswith("resources/packs/") for path in paths):
+        commands.append((*_UV, "skm", "pack", "compile", "--check"))
     if full_static or any(
         (path.startswith(("src/skm/", "tests/")) and path.endswith(".py"))
         or path in {"tools/source_index.py", "docs/reference/source-index.md"}

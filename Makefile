@@ -81,6 +81,7 @@ docs-check:  ## local Markdown files and heading anchors
 
 check-skills:  ## skill manifests: roles, SKILL.md, and requires closure
 	$(PY) tools/check_skills.py
+	$(UV) run --frozen skm pack compile --check
 
 check: fmt-check lint typecheck test arch docs-check sql-check schema-check check-skills  ## checks available after P01.05.b
 

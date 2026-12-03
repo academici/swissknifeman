@@ -21,6 +21,7 @@ from skm.modules.execution.application._worker_events import observed_binding
 from skm.modules.execution.application._worker_inputs import brief_facts, task_route_and_contract
 from skm.modules.execution.application.loaders import load_effective_bundle, require_task_work_policy
 from skm.modules.execution.domain.attempt import SelectedStage
+from skm.modules.execution.domain.review import ReviewState
 from skm.modules.execution.domain.role_contracts import ROLE_CONTRACTS
 from skm.modules.execution.domain.session import RouteRef, SessionFacts, SessionFingerprint, decide_session
 from skm.modules.execution.domain.stage_record import AGENT_STAGE_TYPES
@@ -32,6 +33,7 @@ from skm.modules.execution.domain.workflow.stage_inputs import FeedbackRefs, Sta
 from skm.modules.execution.ports import (
     EnvironmentRepository,
     OutputRepository,
+    ReviewRepository,
     StageRepository,
     StepRepository,
 )
@@ -242,6 +244,20 @@ def live_step_profile_and_permissions(
     )
 
 
+def _runtime_effort(value: str) -> Effort:
+    return Effort.XHIGH if value == "max" else Effort(value)
+
+
+def _is_followup_review(uow: UnitOfWork, fenced: Any, selected: Any) -> bool:
+    target_output = selected.input_output_id or fenced.attempt.current_output_id
+    return any(
+        r.attempt_id == fenced.attempt.id
+        and r.state is ReviewState.COMPLETED
+        and r.output_id != target_output
+        for r in uow.repo(ReviewRepository).for_task(fenced.task.id)
+    )
+
+
 def route_agent(
     uow: UnitOfWork,
     ctx: Any,
@@ -283,7 +299,7 @@ def route_agent(
         operation,
         RuntimeRoleId(role.value),
         None if planned is None else ModelClass(planned.model_class.value),
-        None if planned is None else Effort(planned.effort.value),
+        None if planned is None else _runtime_effort(planned.effort.value),
         prior(first),
         prior(previous),
         contract,
@@ -294,18 +310,29 @@ def route_agent(
         None if fenced.attempt.current_output_id is None else str(fenced.attempt.current_output_id),
     )
     admission = admit(facts, admission_policy(config=ctx.config))
-    model_class, effort = ModelClass(profile.model_class), Effort(profile.effort)
+    effort_order = tuple(Effort)
+    model_class = ModelClass(profile.model_class)
+    base_effort = Effort(profile.effort)
+    if admission.min_effort is not None:
+        base_effort = max(base_effort, admission.min_effort, key=effort_order.index)
+    effort = base_effort
     if (
         role is RoleId.REVIEWER
-        and fenced.task.review_rounds >= 1
         and not bool(selected.params.get("final"))
         and selected.route_override is None
+        and _is_followup_review(uow, fenced, selected)
     ):
-        # Round 2+ re-reviews audit targeted fixes; step down effort one notch unless floored by admission/plan.
-        effort_order = tuple(Effort)
+        # Round 2+ re-reviews audit targeted fixes; step down one notch within floor.
         idx = effort_order.index(effort)
         if idx > 0:
-            effort = effort_order[idx - 1]
+            stepped = effort_order[idx - 1]
+            floor = admission.min_effort
+            if planned is not None and planned.effort is not None:
+                plan_eff = _runtime_effort(planned.effort.value)
+                floor = plan_eff if floor is None else max(floor, plan_eff, key=effort_order.index)
+            if floor is not None:
+                stepped = max(stepped, floor, key=effort_order.index)
+            effort = stepped
     if (
         admission.operation is Operation.BOUNDED_FIX
         and planned is not None
@@ -316,8 +343,18 @@ def route_agent(
         model_class = max(
             model_class, ModelClass(planned.correction.model_class.value), key=tuple(ModelClass).index
         )
-        effort = max(effort, Effort(planned.correction.effort.value), key=tuple(Effort).index)
+        effort = max(effort, _runtime_effort(planned.correction.effort.value), key=effort_order.index)
     override = selected.route_override
+    planned_for_role = planned if role is RoleId.EXECUTOR else None
+    planned_model = None if planned_for_role is None else planned_for_role.model
+    if (
+        admission.operation is Operation.BOUNDED_FIX
+        and planned_for_role is not None
+        and planned_for_role.correction is not None
+        and ModelClass(planned_for_role.correction.model_class.value)
+        != ModelClass(planned_for_role.model_class.value)
+    ):
+        planned_model = None
     loaded, values = effective_values(uow, fenced.run.id)
     frozen_allowed = values.get("runtimes.allowed")
     worker_runtimes = frozenset(fenced.worker.capabilities.runtimes)
@@ -330,8 +367,12 @@ def route_agent(
         frozenset(Capability(c) for c in profile.optional_capabilities),
         model_class,
         effort,
-        override.runtime_id if override is not None else None if planned is None else planned.runtime,
-        override.model if override is not None else None if planned is None else planned.model,
+        override.runtime_id
+        if override is not None
+        else None
+        if planned_for_role is None
+        else planned_for_role.runtime,
+        override.model if override is not None else planned_model,
         fenced.worker.host_id,
         admission,
         "isolated",
@@ -345,9 +386,27 @@ def route_agent(
         executor_runtimes=executor_runtimes,
         executor_families=executor_families,
     )
-    route = route_role(
-        uow, ctx.gateways, req, config=ctx.config, pins=loaded.bundle.resource_pins.packs, as_of=fenced.now
-    )
+    try:
+        route = route_role(
+            uow,
+            ctx.gateways,
+            req,
+            config=ctx.config,
+            pins=loaded.bundle.resource_pins.packs,
+            as_of=fenced.now,
+        )
+    except SkmError as exc:
+        if effort == base_effort or exc.code is not ErrorCode.CAPABILITY_UNAVAILABLE:
+            raise
+        req = replace(req, effort=base_effort)
+        route = route_role(
+            uow,
+            ctx.gateways,
+            req,
+            config=ctx.config,
+            pins=loaded.bundle.resource_pins.packs,
+            as_of=fenced.now,
+        )
     if isinstance(route, HostRoute):
         installation, verification = route.installation, route.verification_context
     else:

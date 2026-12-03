@@ -155,3 +155,44 @@ def test_worker_admits_the_detected_antigravity_binary(
     assert installation.binary_locator == str(binary)
     worker.observe_installation(runtime, installation)
     worker.verify_runtime(request, installation.details["binary_sha256"], registry=None)
+
+
+def test_antigravity_error_rules_classify_repeated_steps_transport_and_quota() -> None:
+    from skm.adapters.runtimes.antigravity import runtime as antigravity
+
+    _, rules = load_static_declarations(Path(antigravity.__file__).parent)
+
+    repeated = classify(
+        "antigravity",
+        RuntimeSignals(retry_category="repeated_error_steps", stderr_tail=""),
+        rules,
+        now_unix=0,
+    )
+    assert repeated.code is ErrorCode.RUNTIME_TRANSPORT
+    assert repeated.retryable is True
+
+    for msg in (
+        "LoadCodeAssist failed",
+        "read tcp: connection reset by peer",
+        "network issue connecting to the server",
+    ):
+        for status in (None, 500):
+            failure = classify(
+                "antigravity",
+                RuntimeSignals(http_status=status, fatal_text=msg),
+                rules,
+                now_unix=0,
+            )
+            assert failure.code is ErrorCode.RUNTIME_TRANSPORT
+            assert failure.retryable is True
+
+    quota = classify(
+        "antigravity",
+        RuntimeSignals(
+            http_status=429, fatal_text="RESOURCE_EXHAUSTED (code 429): Third-party quota reached"
+        ),
+        rules,
+        now_unix=0,
+    )
+    assert quota.code is ErrorCode.QUOTA_EXHAUSTED
+    assert quota.retryable is False

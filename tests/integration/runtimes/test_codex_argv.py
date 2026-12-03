@@ -1416,3 +1416,36 @@ def test_codex_rejects_missing_workdir_and_symlink_client_home(tmp_path: Path) -
     with pytest.raises(ValidationFailed) as sym_err:
         runtime.start(sym_req)
     assert sym_err.value.code is ErrorCode.RUNTIME_INVALID_REQUEST
+
+
+def test_codex_web_search_disabled_across_network_modes_and_inherit(tmp_path: Path) -> None:
+    from skm.adapters.runtimes._cli_session.proxy_bridge import LocalProxyBridge
+    from skm.adapters.runtimes.codex.permissions import render_codex_config_toml, render_permission_flags
+
+    with LocalProxyBridge(None, allowed_hosts=frozenset({"pypi.org:443"})) as bridge:
+        allowlist_no_tool = _make_request(
+            tmp_path / "allowlist",
+            network_mode="allowlist",
+            network_hosts=("pypi.org:443",),
+            tools=frozenset({"Read", "Bash"}),
+        )
+        assert 'web_search = "disabled"' in render_codex_config_toml(allowlist_no_tool, proxy_bridge=bridge)
+
+        inherit_no_tool = _make_request(
+            tmp_path / "inherit",
+            network_mode="allowlist",
+            network_hosts=("pypi.org:443",),
+            tools=frozenset({"Read"}),
+            config_mode="inherit",
+        )
+        rendered = render_permission_flags(
+            inherit_no_tool, config_dir=tmp_path / "cfg_inherit", proxy_bridge=bridge
+        )
+        assert 'web_search="disabled"' in rendered.argv
+
+    none_with_tool = _make_request(
+        tmp_path / "none_tool",
+        network_mode="none",
+        tools=frozenset({"Read", "WebSearch"}),
+    )
+    assert 'web_search = "disabled"' in render_codex_config_toml(none_with_tool)

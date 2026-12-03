@@ -44,7 +44,13 @@ from skm.modules.planning.generated.results import (
     ImportSpecificationResultIdMapItem,
 )
 from skm.modules.planning.generated.settings import PlanningSettings
-from skm.modules.planning.ports import DraftRepository, PlanCounters, PlanRepository, RevisionRepository
+from skm.modules.planning.ports import (
+    DraftRepository,
+    PlanCounters,
+    PlanningQueries,
+    PlanRepository,
+    RevisionRepository,
+)
 from skm.modules.workspace import public as workspace
 from skm.platform.schema.registry import SchemaRegistry
 
@@ -263,69 +269,6 @@ def _apply_material_rebind(
         target["file_version_id"] = str(view.file_version_id)
 
 
-def _workspace_plan_ids(uow: UnitOfWork, workspace_id: WorkspaceId, project_id: ProjectId) -> set[PlanId]:
-    plans_repo = uow.repo(PlanRepository)
-    scopes_repo = uow.repo(ScopeRegistry)
-    projects: set[ProjectId] = {project_id}
-    plan_ids: set[PlanId] = set()
-    after: ScopeId | None = None
-    while True:
-        batch = scopes_repo.list_scopes(after=after, limit=500)
-        if not batch:
-            break
-        for node in batch:
-            if node.workspace_id == workspace_id:
-                if node.kind is ScopeKind.PLAN:
-                    plan_ids.add(PlanId(UUID(str(node.id))))
-                elif node.kind is ScopeKind.PROJECT:
-                    projects.add(ProjectId(UUID(str(node.id))))
-        if len(batch) < 500:
-            break
-        after = batch[-1].id
-    for proj_id in projects:
-        plan_ids.update(plans_repo.project_plan_refs(proj_id).values())
-        rev_req = plans_repo.find_review_requests_plan(proj_id)
-        if rev_req is not None:
-            plan_ids.add(rev_req.id)
-    return plan_ids
-
-
-def _collect_foreign_entity_ids(
-    uow: UnitOfWork,
-    workspace_id: WorkspaceId,
-    project_id: ProjectId,
-    target_plan_id: PlanId | None,
-    export_meta: ImportSpecificationDefsExportMeta | None,
-) -> set[EntityId]:
-    plans_repo = uow.repo(PlanRepository)
-    candidate_plans = _workspace_plan_ids(uow, workspace_id, project_id)
-    if export_meta is not None:
-        candidate_plans.add(PlanId(export_meta.source.plan_id))
-    if target_plan_id is not None:
-        candidate_plans.discard(target_plan_id)
-
-    revs_repo = uow.repo(RevisionRepository)
-    drafts_repo = uow.repo(DraftRepository)
-    foreign: set[EntityId] = set()
-    for pid in candidate_plans:
-        try:
-            plan = plans_repo.get(pid)
-        except NotFound:
-            continue
-        if plan.workspace_id != workspace_id:
-            continue
-        foreign.update(revs_repo.identities(pid).keys())
-        for d in drafts_repo.list_for_plan(pid, state=None):
-            for _kind, _idx, ent in iter_entities(d.document):
-                raw_id = ent.get("id")
-                if isinstance(raw_id, str):
-                    try:
-                        foreign.add(EntityId(UUID(raw_id)))
-                    except ValueError:
-                        continue
-    return foreign
-
-
 def _resolve_identities(
     uow: UnitOfWork,
     ctx: CommandContext,
@@ -335,6 +278,7 @@ def _resolve_identities(
     target_plan_id: PlanId | None,
     proposed: JsonObject,
 ) -> tuple[JsonObject, tuple[ImportSpecificationResultIdMapItem, ...]]:
+    del project_id
     if not cmd.keep_ids:
         remapped = copy.deepcopy(proposed)
         id_map: list[ImportSpecificationResultIdMapItem] = []
@@ -374,15 +318,22 @@ def _resolve_identities(
                 },
             )
 
-    foreign_ids = _collect_foreign_entity_ids(uow, workspace_id, project_id, target_plan_id, cmd.export_meta)
-    conflicting: list[str] = []
+    candidates: set[EntityId] = set()
     for _kind, _index, entity in iter_entities(proposed):
         raw_id = entity.get("id")
         if isinstance(raw_id, str):
             try:
-                eid = EntityId(UUID(raw_id))
+                candidates.add(EntityId(UUID(raw_id)))
             except ValueError as err:
                 raise _schema_invalid("/id", "invalid entity UUID") from err
+    foreign_ids = uow.repo(PlanningQueries).foreign_entity_ids_in_workspace(
+        workspace_id, target_plan_id, frozenset(candidates)
+    )
+    conflicting: list[str] = []
+    for _kind, _index, entity in iter_entities(proposed):
+        raw_id = entity.get("id")
+        if isinstance(raw_id, str):
+            eid = EntityId(UUID(raw_id))
             if eid in foreign_ids and str(eid) not in conflicting:
                 conflicting.append(str(eid))
     if conflicting:

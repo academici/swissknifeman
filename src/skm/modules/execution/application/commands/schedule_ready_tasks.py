@@ -15,6 +15,7 @@ from skm.modules.execution.application._action_effects import finish_run
 from skm.modules.execution.application._admission import require_future_admission
 from skm.modules.execution.application._control import live_guard, revoke_assignment
 from skm.modules.execution.application._events import cause, emit, save_task
+from skm.modules.execution.application._plain import plain
 from skm.modules.execution.application._primitives import attempts_for_run, move, save_attempt, server_context
 from skm.modules.execution.application._scheduler_materials import refresh_material_waits
 from skm.modules.execution.application._start_inputs import policy_from_values, value
@@ -52,8 +53,8 @@ from skm.modules.execution.domain.scheduling import (
     select_assignable,
 )
 from skm.modules.execution.domain.stage_record import ACTIVE_STAGE_STATES
-from skm.modules.execution.domain.task import TERMINAL_TASK_STATUSES, Task, TaskStatus
-from skm.modules.execution.domain.task_graph import EdgeKind
+from skm.modules.execution.domain.task import TERMINAL_TASK_STATUSES, Task, TaskStatus, transition
+from skm.modules.execution.domain.task_graph import EdgeKind, ready_task_ids
 from skm.modules.execution.domain.workflow.actions import Ctx, Fail, NewAttempt, RunStage
 from skm.modules.execution.domain.workflow.engine import decide_advance, initial_selection
 from skm.modules.execution.domain.workflow.stage_inputs import FeedbackRefs
@@ -500,23 +501,49 @@ def handle(cmd: ScheduleReadyTasks, ctx: Any, uow: UnitOfWork) -> ScheduleReadyT
             continue
         reap_expired(uow, ctx, run)
         if run.status is RunStatus.READY and run.queued:
-            _, queued_values = effective_values(uow, run.id)
+            loaded, queued_values = effective_values(uow, run.id)
             maximum = min(
                 int(value(ctx.config, "execution.parallel.max_runs_per_project", 1)),
                 int(queued_values.get("execution.parallel.max_runs_per_project", 1)),
             )
             if repo.project_has_slot(run.project_id, maximum):
-                updated = start(run, now=control_now(uow))
+                now = control_now(uow)
+                why = cause("run_start")
+                task_repo = uow.repo(TaskRepository)
+                tasks = task_repo.list_for_run(run.id)
+                edges = task_repo.edges_for_run(run.id)
+                ready_ids = ready_task_ids(tasks, edges)
+                if ready_ids:
+                    refresh_material_waits(uow, ctx, run, queued_values, now, initial_ready=ready_ids)
+                    tasks = task_repo.list_for_run(run.id)
+                    ready_ids = tuple(
+                        t.id
+                        for t in tasks
+                        if t.id in ready_ids
+                        and (
+                            t.blocking_reason is None or t.blocking_reason.code.value != "BLOCKED_BY_MATERIAL"
+                        )
+                    )
+                updated = start(run, now=now)
                 repo.save(updated, expected_version=run.row_version)
+                for task in tasks:
+                    if task.id in ready_ids:
+                        t_ready = transition(task, TaskStatus.READY, rule="T1")
+                        save_task(uow, updated, task, t_ready, why, now)
+                        emit(
+                            uow, updated, "task-ready", {"task_id": str(task.id), "reason": "run_start"}, why
+                        )
                 emit(
                     uow,
-                    run,
+                    updated,
                     "run-started",
                     {
-                        "revision_id": str(run.revision_id) if run.revision_id is not None else None,
-                        "workflow_resource_version_id": str(run.workflow_resource_version_id),
+                        "task_count": len(tasks),
+                        "ready_count": len(ready_ids),
+                        "bundle_digest": loaded.bundle.config_digest,
+                        "review_grouping": plain(updated.review_grouping),
                     },
-                    cause("run_start"),
+                    why,
                 )
                 started.append(str(run.id))
                 run = updated
@@ -537,6 +564,7 @@ def handle(cmd: ScheduleReadyTasks, ctx: Any, uow: UnitOfWork) -> ScheduleReadyT
         checked += 1
         if run.status is RunStatus.RUNNING and len(scheduled) < limit:
             scheduled.extend(schedule_run(uow, ctx, run, limit - len(scheduled)))
+        if run.status in {RunStatus.RUNNING, RunStatus.WAITING}:
             statuses = uow.repo(TaskRepository).statuses_for_run(run.id)
             latest = repo.get(run.id)
             if latest.status in {RunStatus.RUNNING, RunStatus.WAITING} and statuses <= TERMINAL_TASK_STATUSES:

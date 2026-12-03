@@ -447,6 +447,8 @@ def deliver(  # noqa: PLR0913 - the relay passes every collaborator explicitly
 
 def _dead_reason(shared: DeliveryContext, item: OutboxItem) -> str:
     """The stored delivery error of a dead row, without the note of an earlier failed notification."""
+    if item.last_error is not None:
+        return (item.last_error or "dead").split(_NOTIFY_FAILED, 1)[0]
     after: str | None = None
     with shared.uow_factory(delivery_meta(shared, None), readonly=True) as uow:
         store = uow.repo(OutboxStore)

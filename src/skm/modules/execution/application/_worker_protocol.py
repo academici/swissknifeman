@@ -282,6 +282,7 @@ def revoke_authority(uow: UnitOfWork, ctx: Any, fenced: Any, *, step_id: Any = N
 
 
 def grant_inputs(uow: UnitOfWork, ctx: Any, fenced: Any, extra: Any = ()) -> None:
+    from skm.modules.execution.application._scheduler_materials import material_applies_to_task
     from skm.modules.planning import public as planning
 
     refs = set(extra)
@@ -292,8 +293,7 @@ def grant_inputs(uow: UnitOfWork, ctx: Any, fenced: Any, extra: Any = ()) -> Non
     )
     for material in materials:
         version = material.get("file_version_id")
-        targets = material.get("applies_to", ())
-        if version is not None and (material.get("global") is True or fenced.task.display_key in targets):
+        if version is not None and material_applies_to_task(material, fenced.task.display_key):
             refs.add(UUID(str(version)))
     for entry in uow.repo(StageRepository).history(fenced.attempt.id).entries:
         for step in entry.steps:

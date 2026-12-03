@@ -174,7 +174,8 @@ class MemoryPlanRepository(_Tables):
         )
         return refs
 
-    def find_review_requests_plan(self, project_id: ProjectId) -> Plan | None:
+    def find_review_requests_plan(self, project_id: ProjectId, *, for_update: bool = False) -> Plan | None:
+        del for_update
         return next(
             (
                 plan

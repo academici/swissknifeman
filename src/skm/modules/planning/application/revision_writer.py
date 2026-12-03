@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID
 
 from skm.kernel.error_codes import ErrorCode
-from skm.kernel.errors import InternalError, NotFound, PreconditionFailed, ValidationFailed
+from skm.kernel.errors import Conflict, InternalError, NotFound, PreconditionFailed, ValidationFailed
 from skm.kernel.ids import (
     EntityId,
     FileVersionId,
@@ -454,7 +454,7 @@ def _ensure_review_requests_plan(
     uow: UnitOfWork, project_id: ProjectId, *, actor: PrincipalId, ids: IdGenerator, now: datetime
 ) -> Plan:
     plans = uow.repo(PlanRepository)
-    existing = plans.find_review_requests_plan(project_id)
+    existing = plans.find_review_requests_plan(project_id, for_update=True)
     if existing is not None:
         plan_rules.require_active(existing)
         return existing
@@ -469,10 +469,18 @@ def _ensure_review_requests_plan(
         now,
         purpose=PlanPurpose.REVIEW_REQUESTS,
     )
-    uow.repo(ScopeRegistry).create(
-        ScopeId(plan.id), ScopeKind.PLAN, parent=ScopeId(project_id), workspace_id=plan.workspace_id
-    )
-    plans.add(plan)
+    try:
+        with uow.savepoint():
+            uow.repo(ScopeRegistry).create(
+                ScopeId(plan.id), ScopeKind.PLAN, parent=ScopeId(project_id), workspace_id=plan.workspace_id
+            )
+            plans.add(plan)
+    except Conflict:
+        winner = plans.find_review_requests_plan(project_id, for_update=True)
+        if winner is None:
+            raise
+        plan_rules.require_active(winner)
+        return winner
     uow.record(
         PlanCreated(
             plan_id=plan.id,

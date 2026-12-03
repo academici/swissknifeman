@@ -18,7 +18,7 @@ The exported staging handler reuses the upload path's validation without opening
 from collections.abc import Sequence
 from datetime import datetime
 from importlib import import_module
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, Any, overload
 
 from skm.kernel.actor import Actor, PrincipalKind
 from skm.kernel.clock import Clock
@@ -29,7 +29,7 @@ from skm.kernel.ids import FileVersionId, PrincipalId, ProjectId, WorkspaceId, p
 from skm.kernel.json_types import JsonValue
 from skm.kernel.ports_uow import UnitOfWork
 from skm.kernel.scopes import ScopeRef
-from skm.modules.artifacts.application import guards, reads, registration
+from skm.modules.artifacts.application import admission, guards, reads, registration
 from skm.modules.artifacts.application.commands.record_staged_blob import handle as record_staged_blob
 from skm.modules.artifacts.application.safety_rules import build_safety_rules
 from skm.modules.artifacts.application.staging import StagedBlobView, consume_staged
@@ -176,6 +176,7 @@ __all__ = [
     "require_version_read",
     "revoke_grants",
     "scan_document",
+    "scan_staged_blob",
 ]
 
 _PAGE = 100
@@ -436,6 +437,26 @@ def extend_grants(
 
 def scan_document(document: JsonValue, rules: SafetyRules) -> SafetyReport:
     return content_safety.scan_document(document, rules)
+
+
+def scan_staged_blob(
+    gateways: Any,
+    staged: StagedBlobView,
+    name: str,
+    rules: SafetyRules,
+    *,
+    declared_media_type: str | None = None,
+    origin: FileOrigin = FileOrigin.EVIDENCE,
+) -> SafetyReport:
+    """Scan a consumed staged blob via the host BlobStore gateway before registering a file version."""
+    return admission.scan_staged(
+        gateways.get(BlobStore),
+        staged,
+        name=name,
+        declared_media_type=declared_media_type,
+        rules=rules,
+        kind=admission.content_kind(origin),
+    )
 
 
 @overload

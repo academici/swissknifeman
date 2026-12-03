@@ -13,10 +13,11 @@ from skm.adapters.memory.core.state import MemoryBackendState
 from skm.adapters.memory.planning.state import MemoryPlanningState, StoredRevision, planning_state
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import InternalError, NotFound, ValidationFailed
-from skm.kernel.ids import EntityId, PlanId, ProjectId, RevisionId
+from skm.kernel.ids import EntityId, PlanId, ProjectId, RevisionId, WorkspaceId
 from skm.kernel.json_types import JsonObject, JsonValue
 from skm.kernel.pagination import CURSOR_MAX_LENGTH, Cursor, Page
 from skm.modules.planning.domain.draft import DraftState
+from skm.modules.planning.domain.identity import iter_entities
 from skm.modules.planning.domain.material import MaterialKind, MaterialRef
 from skm.modules.planning.domain.member import EntityLinks, MemberRef
 from skm.modules.planning.domain.plan import Plan, PlanPurpose
@@ -376,3 +377,45 @@ class MemoryPlanningQueries:
         ]
         matching.sort(key=lambda meta: (meta.published_at, UUID(str(meta.id))), reverse=True)
         return tuple(meta.id for meta in matching)
+
+    def first_revision_no_of_member(self, plan_id: PlanId, entity_id: EntityId) -> int | None:
+        target = str(entity_id)
+        numbers = [
+            row.meta.revision_no
+            for row in self._tables.revisions.values()
+            if row.meta.plan_id == plan_id
+            and any(ent.get("id") == target for _k, _i, ent in iter_entities(row.document))
+        ]
+        return min(numbers) if numbers else None
+
+    def foreign_entity_ids_in_workspace(
+        self,
+        workspace_id: WorkspaceId,
+        exclude_plan_id: PlanId | None,
+        candidate_ids: frozenset[EntityId],
+    ) -> frozenset[EntityId]:
+        if not candidate_ids:
+            return frozenset()
+
+        found: set[EntityId] = set()
+        other_plans = {
+            p.id
+            for p in self._tables.plans.values()
+            if p.workspace_id == workspace_id and p.id != exclude_plan_id
+        }
+        for eid in candidate_ids:
+            ident = self._tables.identities.get(eid)
+            if ident is not None and ident.plan_id in other_plans:
+                found.add(eid)
+        for draft in self._tables.drafts.values():
+            if draft.plan_id in other_plans:
+                for _kind, _idx, ent in iter_entities(draft.document):
+                    raw_id = ent.get("id")
+                    if isinstance(raw_id, str):
+                        try:
+                            eid = EntityId(UUID(raw_id))
+                        except ValueError:
+                            continue
+                        if eid in candidate_ids:
+                            found.add(eid)
+        return frozenset(found)

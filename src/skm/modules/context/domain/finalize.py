@@ -107,7 +107,7 @@ def _host_block_to_meta(
             text_digest=hb.text_digest,
             size_bytes=hb.size_bytes,
             tokens_estimate=hb.tokens_estimate,
-            research_query_ids=(),
+            research_query_ids=hb.research_query_ids,
         )
     if hb.text is None:
         raise ValidationFailed(
@@ -154,7 +154,7 @@ def _host_block_to_meta(
         text_digest=raw_digest,
         size_bytes=size_bytes,
         tokens_estimate=computed_tokens,
-        research_query_ids=(),
+        research_query_ids=hb.research_query_ids,
     )
 
 
@@ -369,6 +369,7 @@ def finalize(
                 text_digest=hm.text_digest,
                 size_bytes=hm.size_bytes,
                 tokens_estimate=hm.tokens_estimate,
+                research_query_ids=hb.research_query_ids,
             )
         )
 

@@ -2,6 +2,7 @@
 
 import random
 from collections.abc import Callable, Iterable, Mapping
+from datetime import timedelta
 from types import MappingProxyType
 from typing import NoReturn, Protocol, override
 
@@ -135,11 +136,17 @@ class OutboxRelayPass:
                 )
         return found
 
-    def _claim(self, destination: str, limit: int) -> tuple[OutboxItem, ...]:
+    def _claim(
+        self, destination: str, limit: int, *, visibility_timeout: timedelta | None = None
+    ) -> tuple[OutboxItem, ...]:
         shared = self._shared
         with shared.uow_factory(delivery_meta(shared, None), isolation=Isolation.READ_COMMITTED) as uow:
             items = uow.repo(OutboxStore).claim(
-                destination=destination, relay_id=shared.relay_id, now=shared.clock.now(), limit=limit
+                destination=destination,
+                relay_id=shared.relay_id,
+                now=shared.clock.now(),
+                limit=limit,
+                visibility_timeout=visibility_timeout,
             )
             uow.commit()
         return items
@@ -182,8 +189,9 @@ class OutboxRelayPass:
         shared = self._shared
         if destinations:
             share = max(1, self._batch // len(destinations))
+            visibility = timedelta(seconds=settings.visibility_timeout_seconds)
             for destination in destinations:
-                for item in self._claim(destination, share):
+                for item in self._claim(destination, share, visibility_timeout=visibility):
                     outcome = route_delivery(shared, item, settings)
                     counts[outcome] = counts.get(outcome, 0) + 1
                 self._cursor = destination

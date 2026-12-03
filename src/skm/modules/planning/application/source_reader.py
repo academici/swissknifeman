@@ -488,23 +488,6 @@ def compute_entity_links(uow: UnitOfWork, source: LoadedSource, entity_id: Entit
     )
 
 
-_REV_PAGE_LIMIT = 100
-
-
 def first_revision_no_of(uow: UnitOfWork, plan_id: PlanId, entity_id: EntityId) -> int | None:
     """Return the lowest ``revision_no`` of ``plan_id`` containing ``entity_id``, or ``None``."""
-    rev_repo = uow.repo(RevisionRepository)
-    queries = uow.repo(PlanningQueries)
-    before: int | None = None
-    found_no: int | None = None
-    while True:
-        batch = rev_repo.list_for_plan(plan_id, before_revision_no=before, limit=_REV_PAGE_LIMIT)
-        if not batch:
-            break
-        for meta in batch:
-            if queries.find_member_by_id(meta.id, entity_id) is not None:
-                found_no = meta.revision_no
-        if len(batch) < _REV_PAGE_LIMIT:
-            break
-        before = batch[-1].revision_no
-    return found_no
+    return uow.repo(PlanningQueries).first_revision_no_of_member(plan_id, entity_id)

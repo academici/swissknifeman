@@ -198,6 +198,36 @@ def artifact_digests(uow: UnitOfWork, fenced: Any, output: Any) -> list[str]:
     return sorted({artifacts.get_file_version(uow, version).digest for version in versions})
 
 
+def _collapse_final_only(attribution: list[dict[str, Any]]) -> dict[str, Any]:
+    final = attribution[-1]
+    final["producers"] = [producer for row in attribution for producer in row.get("producers", ())]
+    final["findings"] = sorted({key for row in attribution for key in row.get("findings", ())})
+    reviewer_entries: list[dict[str, str]] = []
+    seen_reviewers: set[tuple[str, str | None]] = set()
+    for row in attribution:
+        rev_by = row.get("reviewed_by")
+        rev_sess = row.get("reviewer_session")
+        session = rev_sess if isinstance(rev_sess, str) and rev_sess else None
+        if isinstance(rev_by, str) and rev_by and (rev_by, session) not in seen_reviewers:
+            seen_reviewers.add((rev_by, session))
+            entry: dict[str, str] = {"reviewed_by": rev_by}
+            if session is not None:
+                entry["reviewer_session"] = session
+            reviewer_entries.append(entry)
+    if len(reviewer_entries) == 1:
+        final["reviewed_by"] = reviewer_entries[0]["reviewed_by"]
+        if "reviewer_session" in reviewer_entries[0]:
+            final["reviewer_session"] = reviewer_entries[0]["reviewer_session"]
+        else:
+            final.pop("reviewer_session", None)
+        final.pop("reviewers", None)
+    elif len(reviewer_entries) > 1:
+        final.pop("reviewed_by", None)
+        final.pop("reviewer_session", None)
+        final["reviewers"] = reviewer_entries
+    return final
+
+
 def prepare_integration(uow: UnitOfWork, fenced: Any, stage: Any) -> Any:
     metadata: dict[str, Any] = stage.outcome or {}
     saved = metadata.get("integration_inputs")
@@ -240,9 +270,7 @@ def prepare_integration(uow: UnitOfWork, fenced: Any, stage: Any) -> Any:
     attribution = output_attribution(uow, fenced, chain_outputs, decision)
     if mode is CommitMode.FINAL_ONLY:
         # Each contributor remains visible after collapsing the accepted output chain.
-        final = attribution[-1]
-        final["producers"] = [producer for row in attribution for producer in row.get("producers", ())]
-        final["findings"] = sorted({key for row in attribution for key in row.get("findings", ())})
+        _collapse_final_only(attribution)
         chain_outputs, attribution = chain_outputs[-1:], attribution[-1:]
     baseline = {b.mount: b for b in environment.baseline}
     task_spec = task_spec_trailers(uow, fenced.run, fenced.task)

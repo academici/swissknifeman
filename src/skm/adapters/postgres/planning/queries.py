@@ -22,8 +22,10 @@ from skm.adapters.postgres.planning.spec_reader import (
 )
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import ValidationFailed
-from skm.kernel.ids import EntityId, PlanId, ProjectId, RevisionId
+from skm.kernel.ids import EntityId, PlanId, ProjectId, RevisionId, WorkspaceId
+from skm.kernel.json_types import JsonObject
 from skm.kernel.pagination import Cursor, Page
+from skm.modules.planning.domain.identity import iter_entities
 from skm.modules.planning.domain.material import MaterialRef
 from skm.modules.planning.domain.member import EntityLinks, MemberRef
 from skm.modules.planning.domain.reads import format_timestamp
@@ -356,6 +358,17 @@ class PostgresPlanningQueries:
     def revisions_pinning_file_version(self, file_version_id: UUID) -> tuple[RevisionId, ...]:
         return revisions_pinning_file_version(self._conn, file_version_id)
 
+    def first_revision_no_of_member(self, plan_id: PlanId, entity_id: EntityId) -> int | None:
+        return first_revision_no_of_member(self._conn, plan_id, entity_id)
+
+    def foreign_entity_ids_in_workspace(
+        self,
+        workspace_id: WorkspaceId,
+        exclude_plan_id: PlanId | None,
+        candidate_ids: frozenset[EntityId],
+    ) -> frozenset[EntityId]:
+        return foreign_entity_ids_in_workspace(self._conn, workspace_id, exclude_plan_id, candidate_ids)
+
 
 def revision_pins(conn: psycopg.Connection, revision_id: RevisionId) -> tuple[MaterialPin, ...]:
     return load_revision_pins(conn, revision_id)
@@ -367,3 +380,68 @@ def revision_materials(conn: psycopg.Connection, revision_id: RevisionId) -> tup
 
 def revisions_pinning_file_version(conn: psycopg.Connection, file_version_id: UUID) -> tuple[RevisionId, ...]:
     return revisions_for_file_version(conn, file_version_id)
+
+
+_FIRST_REV_NO: Final = """
+SELECT MIN(r.revision_no)
+  FROM skm_planning.plan_revision_members m
+  JOIN skm_planning.plan_revisions r ON r.id = m.revision_id
+ WHERE r.plan_id = %s
+   AND m.entity_id = %s
+"""
+
+_FOREIGN_REV_ENTITIES: Final = """
+SELECT DISTINCT m.entity_id
+  FROM skm_planning.plan_revision_members m
+  JOIN skm_planning.plan_revisions r ON r.id = m.revision_id
+  JOIN skm_planning.plans p ON p.id = r.plan_id
+ WHERE p.workspace_id = %s
+   AND (%s::uuid IS NULL OR p.id <> %s::uuid)
+   AND m.entity_id = ANY(%s::uuid[])
+"""
+
+_WORKSPACE_DRAFTS: Final = """
+SELECT d.document
+  FROM skm_planning.plan_drafts d
+  JOIN skm_planning.plans p ON p.id = d.plan_id
+ WHERE p.workspace_id = %s
+   AND (%s::uuid IS NULL OR p.id <> %s::uuid)
+"""
+
+
+def first_revision_no_of_member(conn: psycopg.Connection, plan_id: PlanId, entity_id: EntityId) -> int | None:
+    row = run(lambda: conn.execute(_FIRST_REV_NO, (plan_id, entity_id)).fetchone())
+    return None if row is None or row[0] is None else int(cast("int", row[0]))
+
+
+def foreign_entity_ids_in_workspace(
+    conn: psycopg.Connection,
+    workspace_id: WorkspaceId,
+    exclude_plan_id: PlanId | None,
+    candidate_ids: frozenset[EntityId],
+) -> frozenset[EntityId]:
+    if not candidate_ids:
+        return frozenset()
+
+    raw_candidates = [UUID(str(cid)) for cid in candidate_ids]
+    rev_rows = run(
+        lambda: conn.execute(
+            _FOREIGN_REV_ENTITIES, (workspace_id, exclude_plan_id, exclude_plan_id, raw_candidates)
+        ).fetchall()
+    )
+    found: set[EntityId] = {EntityId(cast("UUID", r[0])) for r in rev_rows}
+    draft_rows = run(
+        lambda: conn.execute(_WORKSPACE_DRAFTS, (workspace_id, exclude_plan_id, exclude_plan_id)).fetchall()
+    )
+    for (doc,) in draft_rows:
+        if isinstance(doc, dict):
+            for _kind, _idx, ent in iter_entities(cast("JsonObject", doc)):
+                raw_id = ent.get("id")
+                if isinstance(raw_id, str):
+                    try:
+                        eid = EntityId(UUID(raw_id))
+                    except ValueError:
+                        continue
+                    if eid in candidate_ids:
+                        found.add(eid)
+    return frozenset(found)

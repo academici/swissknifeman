@@ -259,6 +259,10 @@ def _stage(  # noqa: PLR0912, PLR0915 - ordered begin/finalize/handoff/result li
         if begin.get("already_completed"):
             with worker.guard:
                 ctx.cancel.raise_if_cancelled()
+                if begin.get("next") is not None:
+                    nxt = cast("JsonObject", begin["next"])
+                    worker.clear_progress(assignment_finished=nxt["kind"] != "run_stage")
+                    return nxt, environment
                 result = _dispatch(
                     ctx,
                     services,

@@ -211,6 +211,8 @@ class EmbeddedClient:
 
     def _meta(self, idempotency_key: str | None) -> RequestMeta:
         if self._request_meta is not None:
+            if idempotency_key is not None and self._request_meta.idempotency_key is None:
+                return replace(self._request_meta, idempotency_key=idempotency_key)
             return self._request_meta
         return RequestMeta(
             request_id=new_request_id(self._ids),
@@ -278,11 +280,26 @@ class EmbeddedClient:
     ) -> Iterator[EventEnvelope]:
         """Project-scoped event stream in embedded mode."""
         target = str(project_id)
-        for event in self.events(
-            workspace_id=workspace_id, after=after, types=types, wait_seconds=wait_seconds
-        ):
-            if event.stream_id == project_id or event.payload.get("project_id") == target:
-                yield event
+        deadline = time.monotonic() + wait_seconds
+        cursor = after
+        while True:
+            with self._events() as reader:
+                batch = reader.after_workspace_seq(workspace_id, cursor, types=types, limit=_EVENTS_BATCH)
+            if batch:
+                matched = False
+                for event in batch:
+                    if event.stream_id == project_id or event.payload.get("project_id") == target:
+                        matched = True
+                        yield event
+                cursor = batch[-1].workspace_seq or cursor
+                if len(batch) == _EVENTS_BATCH:
+                    continue
+                if matched:
+                    return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(_POLL_SECONDS, remaining))
 
     def upload_blob(
         self,

@@ -9,10 +9,12 @@ from skm.application_bus.registry import CommandSpec
 from skm.kernel.actor import PrincipalKind
 from skm.kernel.ids import RunId
 from skm.kernel.ports_uow import UnitOfWork
+from skm.modules.execution.application._action_effects import finish_run
 from skm.modules.execution.application._control import assignments_for_run, close_attempt
 from skm.modules.execution.application._events import cause, emit
 from skm.modules.execution.application._live_control import cancellation_code
 from skm.modules.execution.application._primitives import move, server_context
+from skm.modules.execution.application._scheduler_materials import task_ancestor_keys
 from skm.modules.execution.application._start_inputs import value
 from skm.modules.execution.application._state import effective_values
 from skm.modules.execution.application._worker_dtos import WireRecord
@@ -114,18 +116,20 @@ def stage_deadline(
                 if attempt.current_output_id
                 else ()
             )
+            task = uow.repo(TaskRepository).get(attempt.task_id)
+            ancestors = task_ancestor_keys(task.display_key)
             durations = [
-                int(dict[str, Any](c.definition).get("timeout_seconds", 0))
+                int(timeout)
                 for c in definitions
-                if isinstance(c.definition, dict)
+                if c.owner in ancestors
+                and isinstance(timeout := getattr(c.definition, "timeout_seconds", None), int)
             ]
-            bound = (
-                max(
-                    durations,
-                    default=int(value(ctx.config, "execution.checks.default_timeout_seconds", 7200)),
-                )
-                + 60
-            )
+            check_bound = (
+                sum(durations)
+                if durations
+                else int(value(ctx.config, "execution.checks.default_timeout_seconds", 7200))
+            ) + 60
+            bound = min(bound, check_bound) if bound else check_bound
             if checks:
                 limits["checks_count"] = len(checks)
         if bound:
@@ -248,7 +252,7 @@ def expire_decisions(uow: UnitOfWork, ctx: Any, run: Any, values: Any, limit: in
                     close_attempt(
                         uow, ctx, run, attempt, code="DECISION_EXPIRED", reason=AttemptEndReason.FAILED
                     )
-                move(
+                task = move(
                     uow, ctx, run, task, TaskStatus.FAILED, cause("wait_changed", codes=["DECISION_EXPIRED"])
                 )
                 emit(
@@ -274,7 +278,16 @@ def handle(cmd: EnforceTimeouts, ctx: Any, uow: UnitOfWork) -> EnforceTimeoutsRe
         run = candidate_run
         _, values = effective_values(uow, run.id)
         # Expire deadlines even while paused; pause never destroys saved continuations.
-        expired += expire_decisions(uow, ctx, run, values, max(0, limit - expired))
+        expired_now = expire_decisions(uow, ctx, run, values, max(0, limit - expired))
+        expired += expired_now
+        if expired_now:
+            latest_run = repo.get(run.id)
+            if (
+                latest_run.status in {RunStatus.RUNNING, RunStatus.WAITING}
+                and uow.repo(TaskRepository).statuses_for_run(run.id) <= TERMINAL_TASK_STATUSES
+            ):
+                finish_run(uow, ctx, latest_run, cause("wait_changed"))
+                run = repo.get(run.id)
         wall = ceilings(
             value(ctx.config, "budgets.run.max_wall_seconds", 0),
             values.get("budgets.run.max_wall_seconds", 0),

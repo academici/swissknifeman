@@ -1,5 +1,6 @@
 """Material availability guards before attempt creation, using pinned revision observations."""
 
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -11,6 +12,19 @@ from skm.modules.execution.domain.blocking_reason import BlockingCode, blocking_
 from skm.modules.execution.domain.task import Task, TaskStatus
 from skm.modules.execution.ports import TaskRepository
 from skm.modules.planning import public as planning
+
+
+def task_ancestor_keys(display_key: str) -> frozenset[str]:
+    base = display_key.removesuffix("#gate")
+    item_key = base.split("/", 1)[0]
+    phase_key = item_key.split(".", 1)[0] if item_key.startswith("P") and "." in item_key else item_key
+    return frozenset({display_key, base, item_key, phase_key})
+
+
+def material_applies_to_task(material: Mapping[str, Any], display_key: str) -> bool:
+    return bool(material.get("is_global") or material.get("global")) or bool(
+        task_ancestor_keys(display_key) & set(material.get("applies_to", ()))
+    )
 
 
 def refresh_material_waits(
@@ -26,13 +40,7 @@ def refresh_material_waits(
             for m in facts
             if not m["available"]
             and "execution" in m.get("required_for", ())
-            and (
-                m.get("is_global")
-                or any(
-                    task.display_key == key or task.display_key.startswith(key + "/")
-                    for key in m.get("applies_to", ())
-                )
-            )
+            and material_applies_to_task(m, task.display_key)
         ]
         prior = task.blocking_reason
         material_wait = prior is not None and prior.code is BlockingCode.BLOCKED_BY_MATERIAL

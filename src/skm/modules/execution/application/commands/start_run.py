@@ -197,9 +197,8 @@ def persist_and_start(  # noqa: PLR0913 -- transactional run inputs and provenan
         budget_accounts(ctx, rid, tuple(t.id for t in tasks), values, include_run=True)
     )
     ready = mark_ready(run)
-    running = [uow.repo(RunRepository).get(i) for i in uow.repo(RunRepository).list_active_ids(limit=500)]
-    limit = value(config, "execution.parallel.max_runs_per_project", 1)
-    queued = sum(r.project_id == run.project_id and r.status is RunStatus.RUNNING for r in running) >= limit
+    limit = int(value(config, "execution.parallel.max_runs_per_project", 1))
+    queued = not uow.repo(RunRepository).project_has_slot(run.project_id, limit)
     if queued:
         ready = replace(ready, queued=True)
     uow.repo(RunRepository).save(ready, expected_version=run.row_version)

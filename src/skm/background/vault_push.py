@@ -49,18 +49,43 @@ class VaultPush(BackgroundService):
             identity = self._ask(WhoAmI())
             if not isinstance(identity, WhoAmIView) or not identity.modules.get("exports"):
                 return TickResult(0)
-            workspace = next((m.scope_id for m in identity.memberships if m.scope_kind == "workspace"), None)
-            if workspace is None:
-                return TickResult(0)
-            report = self._push(workspace, self._cancel.token)
-            if report.get("partial"):
-                self._log("vault.push.partial", reason=report.get("reason"))
-            completed = sum(
-                len(rows)
-                for key in ("created", "verified_existing", "modified_existing")
-                if isinstance(rows := report.get(key), list)
+            workspaces = list(
+                dict.fromkeys(m.scope_id for m in identity.memberships if m.scope_kind == "workspace")
             )
-            return TickResult(completed, 0 if report.get("has_more") else None)
+            if not workspaces:
+                return TickResult(0)
+            completed = 0
+            has_more = False
+            first_error: Exception | None = None
+            for workspace in workspaces:
+                try:
+                    report = self._push(workspace, self._cancel.token)
+                except Cancelled:
+                    return TickResult(completed)
+                except SkmError as exc:
+                    if exc.code not in (
+                        ErrorCode.EXPORT_VAULT_MISSING,
+                        ErrorCode.EXPORT_VAULT_NOT_FOUND,
+                    ) and (exc.details.get("reason") != "vault_writer_unbound"):
+                        self._log("vault.push.failed", code=exc.code.value)
+                        if first_error is None:
+                            first_error = exc
+                    continue
+                except Exception as exc:  # noqa: BLE001 -- isolate per-workspace failure
+                    if first_error is None:
+                        first_error = exc
+                    continue
+                if report.get("partial"):
+                    self._log("vault.push.partial", reason=report.get("reason"))
+                completed += sum(
+                    len(rows)
+                    for key in ("created", "verified_existing", "modified_existing")
+                    if isinstance(rows := report.get(key), list)
+                )
+                has_more = has_more or bool(report.get("has_more"))
+            if first_error is not None and not isinstance(first_error, SkmError):
+                raise first_error
+            return TickResult(completed, 0 if has_more else None)
         except Cancelled:
             return TickResult(0)
         except SkmError as exc:

@@ -65,7 +65,7 @@ UPDATE skm_core.outbox o
        claimed_by = %(relay_id)s
   FROM picked WHERE o.id = picked.id
 RETURNING o.id, o.event_id, o.destination, o.attempts, o.delivery_generation, o.claimed_at,
-          picked.available_at
+          o.last_error, picked.available_at
 """
 _DELIVERED: Final = """
 UPDATE skm_core.outbox
@@ -98,7 +98,7 @@ UPDATE skm_core.outbox o
    SET claimed_at = greatest(%(now)s::timestamptz, clock_timestamp()), claimed_by = %(relay_id)s
   FROM picked WHERE o.id = picked.id
 RETURNING o.id, o.event_id, o.destination, o.attempts, o.delivery_generation, o.claimed_at,
-          picked.available_at
+          o.last_error, picked.available_at
 """
 _DEAD_NOTIFIED: Final = """
 UPDATE skm_core.outbox SET dead_notified_at = %(at)s, claimed_at = NULL, claimed_by = NULL
@@ -149,13 +149,13 @@ _PURGE: Final = (
 )
 _EXISTS: Final = "SELECT 1 FROM skm_core.outbox WHERE id = %s"
 
-type _ClaimRow = tuple[UUID, UUID, str, int, int, datetime, datetime]
+type _ClaimRow = tuple[UUID, UUID, str, int, int, datetime, str | None, datetime]
 type _EntryRow = tuple[UUID, UUID, str, str, int, str | None, datetime, datetime]
 
 
 def _items(rows: list[tuple[Any, ...]]) -> tuple[OutboxItem, ...]:
     """Claimed rows in claim order (``available_at``, ``id``); ``RETURNING`` keeps no order of its own."""
-    claimed = sorted(cast("list[_ClaimRow]", rows), key=lambda row: (row[6], row[0]))
+    claimed = sorted(cast("list[_ClaimRow]", rows), key=lambda row: (row[7], row[0]))
     return tuple(
         OutboxItem(
             id=row_id,
@@ -164,8 +164,9 @@ def _items(rows: list[tuple[Any, ...]]) -> tuple[OutboxItem, ...]:
             attempts=attempts,
             delivery_generation=generation,
             claimed_at=claimed_at,
+            last_error=last_error,
         )
-        for row_id, event_id, destination, attempts, generation, claimed_at, _ in claimed
+        for row_id, event_id, destination, attempts, generation, claimed_at, last_error, _ in claimed
     )
 
 
@@ -243,7 +244,15 @@ class PostgresOutboxStore:
         return tuple(cast("str", row[0]) for row in self._conn.execute(_DUE_DESTINATIONS, params).fetchall())
 
     @_translated
-    def claim(self, *, destination: str, relay_id: str, now: datetime, limit: int) -> tuple[OutboxItem, ...]:
+    def claim(
+        self,
+        *,
+        destination: str,
+        relay_id: str,
+        now: datetime,
+        limit: int,
+        visibility_timeout: timedelta | None = None,
+    ) -> tuple[OutboxItem, ...]:
         if limit <= 0:
             return ()
         require_aware(now)
@@ -251,7 +260,7 @@ class PostgresOutboxStore:
             "destination": destination,
             "relay_id": relay_id,
             "now": now,
-            "visibility": self._visibility,
+            "visibility": self._visibility if visibility_timeout is None else visibility_timeout,
             "limit": limit,
         }
         return _items(self._conn.execute(_CLAIM, params).fetchall())

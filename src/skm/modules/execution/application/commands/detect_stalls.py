@@ -54,7 +54,7 @@ from skm.modules.execution.ports import (
     TaskRepository,
 )
 from skm.platform.config.loader import ConfigLoader
-from skm.platform.config.store import ConfigStore, EmptyPackConfigSource, ScopeTree
+from skm.platform.config.store import ConfigStore, PackConfigSource, ScopeTree
 
 
 class DetectStalls(WireRecord):
@@ -386,7 +386,7 @@ def handle(cmd: DetectStalls, ctx: Any, uow: UnitOfWork) -> DetectStallsResult:
     runs = uow.repo(RunRepository)
     ids = (RunId(UUID(wire["run_id"])),) if wire.get("run_id") else runs.list_active_ids(limit=2**31 - 1)
     detected = 0
-    loader = ConfigLoader(ctx.config.registry, EmptyPackConfigSource())
+    loader = ConfigLoader(ctx.config.registry, uow.repo(PackConfigSource))
     for run in runs.lock_active(ids):
         config = loader.effective(
             uow.repo(ConfigStore), uow.repo(ScopeTree), ScopeRef(ScopeKind.RUN, ScopeId(run.id))

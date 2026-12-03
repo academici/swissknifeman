@@ -14,6 +14,7 @@ from skm.kernel.errors import NotFound, SkmError, ValidationFailed
 from skm.kernel.ids import ScopeId
 from skm.kernel.scopes import ScopeKind, ScopeRef
 from skm.modules.artifacts import public as artifacts
+from skm.modules.planning.application.commands.save_draft import require_canonical, require_size
 from skm.modules.planning.application.source_reader import require_plan
 from skm.modules.planning.application.validation_context import build_validation_context
 from skm.modules.planning.domain import draft as draft_rules
@@ -118,6 +119,8 @@ def handle(query: ValidateDraft, ctx: QueryContext, uow: UnitOfWork) -> Validati
         candidate_doc, _ = assign_missing_ids(
             raw_submitted, _SyntheticIdGenerator(_taken_entity_ids(raw_submitted))
         )
+        require_canonical(candidate_doc)
+        require_size(candidate_doc, ctx.config.section(PlanningSettings).drafts.max_document_bytes)
 
     raw_issues = _schemas().validate(SPECIFICATION_URN, candidate_doc)
     if raw_issues:

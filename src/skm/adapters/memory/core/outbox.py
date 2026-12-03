@@ -22,12 +22,12 @@ CLAIM_TTL: Final = timedelta(seconds=60)
 _DELIVERABLE: Final = (OutboxState.PENDING, OutboxState.FAILED)
 
 
-def _free(row: OutboxRecord, now: datetime) -> bool:
-    return row.claimed_by is None or row.claimed_at is None or row.claimed_at + CLAIM_TTL <= now
+def _free(row: OutboxRecord, now: datetime, visibility: timedelta = CLAIM_TTL) -> bool:
+    return row.claimed_by is None or row.claimed_at is None or row.claimed_at + visibility <= now
 
 
-def _due(row: OutboxRecord, now: datetime) -> bool:
-    return row.state in _DELIVERABLE and row.available_at <= now and _free(row, now)
+def _due(row: OutboxRecord, now: datetime, visibility: timedelta = CLAIM_TTL) -> bool:
+    return row.state in _DELIVERABLE and row.available_at <= now and _free(row, now, visibility)
 
 
 def _item(row: OutboxRecord) -> OutboxItem:
@@ -38,6 +38,7 @@ def _item(row: OutboxRecord) -> OutboxItem:
         attempts=row.attempts,
         delivery_generation=row.delivery_generation,
         claimed_at=row.claimed_at or row.created_at,
+        last_error=row.last_error,
     )
 
 
@@ -104,9 +105,22 @@ class MemoryOutboxStore:
         ordered = sorted(d for d in found if after is None or d > after)
         return tuple(ordered[: max(limit, 0)])
 
-    def claim(self, *, destination: str, relay_id: str, now: datetime, limit: int) -> tuple[OutboxItem, ...]:
+    def claim(
+        self,
+        *,
+        destination: str,
+        relay_id: str,
+        now: datetime,
+        limit: int,
+        visibility_timeout: timedelta | None = None,
+    ) -> tuple[OutboxItem, ...]:
         self._core.require_writable()
-        due = [row for row in self._core.outbox.values() if row.destination == destination and _due(row, now)]
+        visibility = CLAIM_TTL if visibility_timeout is None else visibility_timeout
+        due = [
+            row
+            for row in self._core.outbox.values()
+            if row.destination == destination and _due(row, now, visibility)
+        ]
         claimed: list[OutboxItem] = []
         for row in due[: max(limit, 0)]:
             row.claimed_by = relay_id

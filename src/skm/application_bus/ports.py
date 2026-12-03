@@ -14,7 +14,7 @@ other processes or hosts. Nothing behind this port executes a registered check.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Literal, Protocol
 from uuid import UUID
@@ -178,6 +178,7 @@ class OutboxItem:
     attempts: int
     delivery_generation: int
     claimed_at: datetime
+    last_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,6 +220,7 @@ class OutboxStore(Protocol):
         relay_id: str,
         now: datetime,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[OutboxItem, ...]: ...
 
     def mark_delivered(self, item_id: UUID, *, at: datetime, relay_id: str | None = None) -> bool:

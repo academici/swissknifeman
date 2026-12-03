@@ -15,10 +15,17 @@ def register(uow: UnitOfWork, ctx: Any, fenced: Any, item: Any, *, consumed: Any
         request_id=ctx.meta.request_id,
         now=fenced.now,
     )
-    safety = artifacts.scan_document({"filename": item["filename"]}, artifacts.build_safety_rules(ctx.config))
     role = item["role"]
     origin = {"patch": artifacts.FileOrigin.PATCH, "transcript": artifacts.FileOrigin.TRANSCRIPT}.get(
         role, artifacts.FileOrigin.EVIDENCE
+    )
+    safety = artifacts.scan_staged_blob(
+        ctx.gateways,
+        consumed,
+        item["filename"],
+        artifacts.build_safety_rules(ctx.config),
+        declared_media_type=item["media_type"],
+        origin=origin,
     )
     registered = artifacts.register_file_version(
         uow,

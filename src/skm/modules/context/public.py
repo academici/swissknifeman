@@ -118,9 +118,10 @@ def research_documents(uow: UnitOfWork, document_ids: Sequence[str]) -> tuple[Re
 
 
 def research_batches_for_step(uow: UnitOfWork, step_ref: str) -> tuple[ResearchResult, ...]:
+    normalized = step_ref if step_ref.startswith("step:") else f"step:{step_ref}"
     return tuple(
         result_from_json(cast("dict[str, Any]", raw))
-        for raw in uow.repo(ResearchRepository).results_for_step(step_ref)
+        for raw in uow.repo(ResearchRepository).results_for_step(normalized)
     )
 
 
@@ -381,7 +382,7 @@ def finalize_command(  # noqa: PLR0913 — legacy and staged artifact wire alter
             "text_digest": hb.text_digest,
             "size_bytes": hb.size_bytes,
             "tokens_estimate": rendered_tokens.get(f"h:{hb.request_id}", hb.tokens_estimate),
-            "research_query_ids": [],
+            "research_query_ids": list(hb.research_query_ids),
         }
         if store_content and hb.text is not None:
             entry["text"] = hb.text

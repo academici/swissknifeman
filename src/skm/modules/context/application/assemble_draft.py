@@ -593,9 +593,11 @@ def assemble_draft(  # noqa: PLR0912, PLR0915 -- sequential 6-stage ladder assem
         and (not getattr(r, "applies_to", ()) or bool(set(getattr(r, "applies_to", ())) & escope.chain_keys))
     ]
     dec_lines = [
-        f"- [{d.key}] {d.title}: {getattr(d, 'chosen', '') or getattr(d, 'summary', '')}"
+        f"- [{d.key}] {d.title}: {d.decision or d.question or ''}"
+        + (f" ({d.rationale})" if d.rationale else "")
         for d in (spec.decisions if spec is not None else ())
-        if not escope.chain_keys or bool(set(getattr(d, "applies_to", ())) & escope.chain_keys)
+        if d.state == "accepted"
+        and (d.is_global or not escope.chain_keys or bool(set(d.applies_to) & escope.chain_keys))
     ]
     add_plan = partial(b.add, source_version=revision_digest, reason=IncludeReason.EXPLICIT_PLAN)
     for btype, title, lines in (

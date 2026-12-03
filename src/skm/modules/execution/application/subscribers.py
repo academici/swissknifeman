@@ -185,7 +185,7 @@ def _hook_request(uow: UnitOfWork, ctx: Any, run: Any, task: Any, event: Any, co
         ctx.clock.now(),
     )
     uow.repo(DecisionRepository).add(request)
-    if task is not None:
+    if task is not None and task.status not in {TaskStatus.BLOCKED, *TERMINAL_TASK_STATUSES}:
         blocked = blocking_reason(
             BlockingCode.WAITING_OWNER,
             task_id=task.id,

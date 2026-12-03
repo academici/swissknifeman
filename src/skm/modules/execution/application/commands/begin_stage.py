@@ -77,11 +77,15 @@ def handle(  # noqa: PLR0912, PLR0915 -- one atomic worker protocol transition
     if found is not None:
         found = locked_stage(uow, fenced, found.id)
         if found.state is StageState.COMPLETED:
+            prior = dict(found.outcome or {})
+            prior.pop("integration_inputs", None)
+            prior.pop("external_effect_id", None)
             return BeginStageResult(
                 outcome="already_completed",
                 stage_record_id=str(found.id),
                 already_completed=True,
-                prior_outcome=document(found.outcome or {}),
+                prior_outcome=document(prior),
+                next=next_instruction(uow, fenced),
             )
         if found.state not in ACTIVE_STAGE_STATES:
             result = refuse(found.error_code or "INVALID_TRANSITION", stage=found, reason="waiting")

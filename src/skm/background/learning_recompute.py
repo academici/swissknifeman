@@ -4,6 +4,7 @@ from base64 import b32encode
 from typing import Any, Protocol
 
 from skm.kernel.actor import SYSTEM_PRINCIPAL_ID, Actor, PrincipalKind
+from skm.kernel.cancel import Cancelled
 from skm.kernel.clock import Clock
 from skm.kernel.id_generator import IdGenerator
 from skm.kernel.ids import ScopeId
@@ -54,17 +55,26 @@ class LearningRecompute:
         after: ScopeId | None = None
         total = 0
         actor = Actor(SYSTEM_PRINCIPAL_ID, PrincipalKind.SERVICE, "system")
+        first_error: Exception | None = None
         while True:
             with self._uow_factory(self._meta(), readonly=True) as uow:
                 batch = uow.repo(ScopeRegistry).list_scopes(after=after, limit=500)
             if not batch:
+                if first_error is not None:
+                    raise first_error
                 return TickResult(total)
             after = batch[-1].id
             for scope in batch:
                 if scope.kind is ScopeKind.WORKSPACE:
-                    result = self._bus.dispatch(
-                        self._dto.from_json({"workspace_id": str(scope.id)}),
-                        actor=actor,
-                        meta=self._meta(write=True),
-                    )
-                    total += int(result["recomputed"])
+                    try:
+                        result = self._bus.dispatch(
+                            self._dto.from_json({"workspace_id": str(scope.id)}),
+                            actor=actor,
+                            meta=self._meta(write=True),
+                        )
+                        total += int(result["recomputed"])
+                    except Cancelled:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 -- isolate per-workspace failure
+                        if first_error is None:
+                            first_error = exc

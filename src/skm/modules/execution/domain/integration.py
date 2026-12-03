@@ -150,6 +150,13 @@ def commit_trailers(inputs: JsonObject) -> tuple[tuple[str, str], ...]:
             raise ValueError("invalid integration producer")
         result.extend(_render_trailers(producer, _PRODUCER_TRAILERS))
     result.extend(_render_trailers(inputs, _REVIEWER_TRAILERS))
+    reviewers = inputs.get("reviewers", [])
+    if not isinstance(reviewers, list):
+        raise ValueError("integration reviewers must be an ordered list")
+    for reviewer in reviewers:
+        if not isinstance(reviewer, dict):
+            raise ValueError("invalid integration reviewer")
+        result.extend(_render_trailers(reviewer, _REVIEWER_TRAILERS))
     return tuple(result)
 
 

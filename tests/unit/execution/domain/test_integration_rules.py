@@ -85,6 +85,24 @@ def test_repeated_producers_keep_contributor_order_and_unavailable_evidence_is_o
     )
 
 
+def test_repeated_reviewers_keep_paired_attribution_order():
+    inputs: JsonObject = {
+        **identity(),
+        "reviewers": [
+            {"reviewed_by": "OpenAI Codex (GPT-5)", "reviewer_session": "rev-1"},
+            {"reviewed_by": "Google Gemini (Pro)"},
+            {"reviewed_by": "Anthropic Claude", "reviewer_session": "rev-3"},
+        ],
+    }
+    assert commit_trailers(inputs)[7:] == (
+        ("Reviewed-By", "OpenAI Codex (GPT-5)"),
+        ("Reviewer-Session", "rev-1"),
+        ("Reviewed-By", "Google Gemini (Pro)"),
+        ("Reviewed-By", "Anthropic Claude"),
+        ("Reviewer-Session", "rev-3"),
+    )
+
+
 def test_private_text_cannot_be_serialized_as_task_spec_metadata_or_findings():
     ref = f"skm:revision:{uuid4()}#entity:{uuid4()}"
     digest = "sha256:" + "a" * 64

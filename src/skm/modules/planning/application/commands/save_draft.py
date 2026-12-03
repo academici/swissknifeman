@@ -211,6 +211,10 @@ def _require_size(document: JsonObject, limit: int) -> None:
         )
 
 
+require_canonical = _require_canonical
+require_size = _require_size
+
+
 def _findings(report: ValidationReport) -> Iterable[SaveDraftResultFindingsItem]:
     for found in report.findings:
         yield SaveDraftResultFindingsItem(

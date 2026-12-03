@@ -78,9 +78,8 @@ SELECT p.id, p.workspace_id, p.project_id, a.alias, p.purpose, p.title, p.lifecy
  ORDER BY p.id::text COLLATE "C" ASC
  LIMIT %s
 """
-_REVIEW_REQUESTS: Final = (
-    _SELECT + " WHERE p.project_id = %s AND p.purpose = 'review_requests' FOR UPDATE OF p"
-)
+_REVIEW_REQUESTS: Final = _SELECT + " WHERE p.project_id = %s AND p.purpose = 'review_requests'"
+_REVIEW_REQUESTS_FOR_UPDATE: Final = _REVIEW_REQUESTS + " FOR UPDATE OF p"
 
 _EXISTS_PLAN: Final = "SELECT 1 FROM skm_planning.plans WHERE id = %s"
 _INSERT_PLAN: Final = """
@@ -334,8 +333,9 @@ class PostgresPlanRepository:
             refs[f"plan:{pid}"] = pid
         return refs
 
-    def find_review_requests_plan(self, project_id: ProjectId) -> Plan | None:
-        row = run(lambda: self._conn.execute(_REVIEW_REQUESTS, (project_id,)).fetchone())
+    def find_review_requests_plan(self, project_id: ProjectId, *, for_update: bool = False) -> Plan | None:
+        sql = _REVIEW_REQUESTS_FOR_UPDATE if for_update else _REVIEW_REQUESTS
+        row = run(lambda: self._conn.execute(sql, (project_id,)).fetchone())
         return None if row is None else plan_from_row(row)
 
     def superseded_by(self, plan_id: PlanId) -> tuple[PlanId, ...]:

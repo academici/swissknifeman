@@ -18,7 +18,14 @@ def publish_staged_prompt(
     )
     if staged.digest.value != expected_digest:
         raise error_for(ErrorCode.BLOB_DIGEST_MISMATCH, "staged prompt digest differs from final render")
-    safety = artifacts.scan_document({"filename": "prompt.txt"}, artifacts.build_safety_rules(ctx.config))
+    safety = artifacts.scan_staged_blob(
+        ctx.gateways,
+        staged,
+        "prompt.txt",
+        artifacts.build_safety_rules(ctx.config),
+        declared_media_type="text/plain",
+        origin=artifacts.FileOrigin.EVIDENCE,
+    )
     registered = artifacts.register_file_version(
         uow,
         workspace_id=manifest.workspace_id,

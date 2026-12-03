@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import type { CreateToken, CreateTokenResult, TokenSummaryView } from "../../api/generated/access";
+import type { CreateToken, CreateTokenResult, RotateTokenResult, TokenSummaryView } from "../../api/generated/access";
 import type { Uuid } from "../../api/generated/kernel";
 import type { ExchangePairingToken, WorkspaceSummaryView } from "../../api/generated/workspace";
 import { newKey } from "../../api/idempotency";
@@ -18,13 +18,16 @@ import { TokenGrants, type ProjectGrant } from "./TokenGrants";
 
 const tokensKey = ["access", "tokens"] as const;
 type Pairing = ExchangePairingToken & { expires_at: string };
-type Issued = { kind: "personal"; token: CreateTokenResult } | { kind: "pairing"; pairing: Pairing };
+type Issued =
+  | { kind: "personal"; token: CreateTokenResult }
+  | { kind: "rotated"; token: RotateTokenResult }
+  | { kind: "pairing"; pairing: Pairing };
 
 function OneTimeCredential({ issued, dismiss }: { issued: Issued; dismiss(): void }) {
   const [copyStatus, setCopyStatus] = useState("");
   const pairing = issued.kind === "pairing" ? issued.pairing : undefined;
-  const value = issued.kind === "personal" ? issued.token.secret : issued.pairing.pairing_secret;
-  const expires = issued.kind === "personal" ? issued.token.expires_at : issued.pairing.expires_at;
+  const value = issued.kind === "pairing" ? issued.pairing.pairing_secret : issued.token.secret;
+  const expires = issued.kind === "pairing" ? issued.pairing.expires_at : issued.token.expires_at;
   const payload: ExchangePairingToken | undefined = pairing && {
     workspace_id: pairing.workspace_id, pairing_id: pairing.pairing_id, pairing_secret: pairing.pairing_secret,
   };
@@ -138,7 +141,10 @@ function ActiveTokens() {
   const client = useQueryClient();
   const { query, cursor } = usePage<TokenSummaryView>("/tokens?include_inactive=false", tokensKey, true);
   const [target, setTarget] = useState<TokenSummaryView>();
+  const [rotateTarget, setRotateTarget] = useState<TokenSummaryView>();
+  const [rotated, setRotated] = useState<RotateTokenResult>();
   const [revoking, setRevoking] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   async function revoke() {
     if (!target || revoking) return;
@@ -152,6 +158,23 @@ function ActiveTokens() {
       setFailure(operatorError(error));
     } finally {
       setRevoking(false);
+    }
+  }
+  async function rotate() {
+    if (!rotateTarget || rotating) return;
+    setRotating(true);
+    setFailure(undefined);
+    try {
+      const { data } = await transport.request<RotateTokenResult>(
+        "POST", `/api/v1/tokens/${segment(rotateTarget.token_id)}/rotate`, { body: {}, idempotencyKey: newKey() },
+      );
+      setRotateTarget(undefined);
+      setRotated(data);
+      await client.invalidateQueries({ queryKey: tokensKey });
+    } catch (error) {
+      setFailure(operatorError(error));
+    } finally {
+      setRotating(false);
     }
   }
   return <section>
@@ -169,10 +192,16 @@ function ActiveTokens() {
           </li>)}</ul>
           : escapeText(t.permissions?.join(", ") ?? "—") },
         { id: "expiry", header: "Действует до", cell: t => t.expires_at ? <time dateTime={t.expires_at}>{escapeText(t.expires_at)}</time> : "—" },
-        { id: "action", header: "Действие", cell: t => <Button disabled={revoking} onClick={() => {
-          setFailure(undefined);
-          setTarget(t);
-        }}>Отозвать {escapeText(t.name)}</Button> },
+        { id: "action", header: "Действие", cell: t => <>
+          <Button disabled={revoking || rotating} onClick={() => {
+            setFailure(undefined);
+            setRotateTarget(t);
+          }}>Ротировать {escapeText(t.name)}</Button>{" "}
+          <Button disabled={revoking || rotating} onClick={() => {
+            setFailure(undefined);
+            setTarget(t);
+          }}>Отозвать {escapeText(t.name)}</Button>
+        </> },
       ]} />
       <Pagination {...cursor} next={query.data.next} />
     </>}
@@ -182,6 +211,12 @@ function ActiveTokens() {
       {failure != null && <ErrorPanel error={failure} />}
       <Button disabled={revoking} onClick={() => void revoke()}>Подтвердить отзыв</Button>
     </Dialog>}
+    {rotateTarget && <Dialog open title="Ротация токена" onClose={() => { if (!rotating) setRotateTarget(undefined); }}>
+      <p>Выпустить новый секрет для токена {escapeText(rotateTarget.name)} ({escapeText(rotateTarget.prefix)})?</p>
+      {failure != null && <ErrorPanel error={failure} />}
+      <Button disabled={rotating} onClick={() => void rotate()}>Подтвердить ротацию</Button>
+    </Dialog>}
+    {rotated && <OneTimeCredential issued={{ kind: "rotated", token: rotated }} dismiss={() => setRotated(undefined)} />}
   </section>;
 }
 

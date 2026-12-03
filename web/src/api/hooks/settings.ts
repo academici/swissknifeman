@@ -200,14 +200,15 @@ export function useSettingsEntries(target: SettingsScope) {
   });
 }
 
-export function useSettingsHistory(target: SettingsScope, key: string) {
+export function useSettingsHistory(target: SettingsScope, key?: string) {
   const { read, queryKeys } = useTargetRead(target);
   return useInfiniteQuery({
     queryKey: queryKeys.configHistory(scopeName(target), key),
     initialPageParam: null as string | null,
     getNextPageParam: (page: GetHistoryView) => page.next,
     queryFn: async ({ signal, pageParam }) => (await read<GetHistoryView>(
-      query("history", target, { key, ...(pageParam === null ? {} : { after: pageParam }) }), { signal },
+      query("history", target, { ...(key === undefined ? {} : { key }), ...(pageParam === null ? {} : { after: pageParam }) }),
+      { signal },
     )).data,
   });
 }

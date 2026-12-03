@@ -1,3 +1,4 @@
+import { version as packageVersion } from "../../package.json";
 import { ApiError } from "./errors";
 import type { SessionEvent } from "./generated/runtimes";
 import { trackSubscription } from "./streamRegistry";
@@ -75,6 +76,8 @@ async function* frames(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
 export interface LiveAuth {
   token: string | null;
   credentials?: RequestCredentials;
+  fetch?: typeof fetch;
+  clientVersion?: string;
 }
 
 export function subscribeAttempt(attemptId: string, tokenOrAuth: string | LiveAuth, feed: AttemptFeed): Subscription {
@@ -93,11 +96,13 @@ export function subscribeAttempt(attemptId: string, tokenOrAuth: string | LiveAu
     const requestId = "web-" + crypto.randomUUID();
     try {
       const headers = new Headers({
-        Accept: "text/event-stream", "X-Request-Id": requestId,
+        Accept: "text/event-stream",
+        "X-Request-Id": requestId,
+        "SKM-Client-Version": auth.clientVersion ?? packageVersion,
       });
       if (auth.token) headers.set("Authorization", "Bearer " + auth.token);
       if (cursor !== null) headers.set("Last-Event-ID", String(cursor));
-      const response = await fetch(path, { headers, signal, credentials, redirect: "error" });
+      const response = await (auth.fetch ?? fetch)(path, { headers, signal, credentials, redirect: "error" });
       signal.throwIfAborted();
       if (!response.ok) {
         if (response.status === 401) {

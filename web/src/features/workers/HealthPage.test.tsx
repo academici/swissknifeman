@@ -159,6 +159,42 @@ describe("Health", () => {
     expect(document.body.textContent).not.toContain(locator);
     expect(document.body.textContent).not.toContain(secret);
   });
+
+  it("verifies/repairs storage and finds/prunes orphan blobs", async () => {
+    const { calls } = open("/health", ["admin.storage"], (url, init) => {
+      if (url.pathname === "/api/v1/admin/storage/verify") {
+        return Response.json({
+          checked_levels: ["relational"],
+          counts: { error: 0, warning: 1, info: 0 },
+          findings: [{ code: "WARN_X", severity: "warning", level: "relational", target: { kind: "blob", id: "b1" }, referenced_by: [], repairability: "safe", detail: "minor drift" }],
+        });
+      }
+      if (url.pathname === "/api/v1/admin/storage/repair" && init.method === "POST") {
+        return Response.json({ repaired: [{ code: "WARN_X", target: { kind: "blob", id: "b1" }, action: "fixed" }], skipped: [] });
+      }
+      if (url.pathname === "/api/v1/admin/orphan-blobs") {
+        return Response.json({
+          orphan_objects: [{ backend_id: "local", storage_key: "k1", size_bytes: 12, created_at: "2026-01-01T00:00:00Z" }],
+          missing_objects: [],
+          report_digest: "sha256:abc",
+        });
+      }
+      if (url.pathname === "/api/v1/admin/orphan-blobs/prune" && init.method === "POST") {
+        return Response.json({ deleted: 1, skipped_referenced: 0 });
+      }
+      return undefined;
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Проверить хранилище" }));
+    await screen.findByText(/minor drift/);
+    await user.click(screen.getByRole("button", { name: "Исправить безопасные" }));
+    await screen.findByText("Исправлено записей · 1 (пропущено · 0)");
+    await user.click(screen.getByRole("button", { name: "Найти осиротевшие блобы" }));
+    await screen.findByText("Осиротевших объектов: 1 · Отсутствующих: 0");
+    await user.click(screen.getByRole("button", { name: "Удалить осиротевшие блобы" }));
+    await screen.findByText("Удалено объектов · 1");
+    expect(calls.some(c => c.url.pathname === "/api/v1/admin/orphan-blobs/prune" && c.init.method === "POST")).toBe(true);
+  });
 });
 
 describe("Workers and runtimes", () => {

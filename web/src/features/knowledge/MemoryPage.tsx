@@ -13,7 +13,7 @@ function Recall({ project, reset }: { project: string; reset(): void }) {
   const [shared, setShared] = useState(false);
   const [draft, setDraft] = useState<{ body: string; predecessor: Uuid | null } | null>(null);
   const [submitted, setSubmitted] = useState("");
-  const { recall, remember } = useMemory(project, shared);
+  const { recall, remember, forget } = useMemory(project, shared);
   const identity = useKnowledgePermissions(project);
   const writable = identity?.modules.knowledge && identity.effective_permissions.includes("memory.write");
   const conflict = remember.error instanceof ApiError && remember.error.code === "VERSION_CONFLICT" ? remember.error : undefined;
@@ -27,7 +27,10 @@ function Recall({ project, reset }: { project: string; reset(): void }) {
       <p>{escapeText(entry.body)}</p>
       {writable && !draft && entry.kind === "active_handoff" && entry.scope.kind === "project" &&
         <Button onClick={() => setDraft({ body: entry.body, predecessor: entry.id })}>Изменить передачу</Button>}
+      {writable && entry.scope.kind === "project" &&
+        <Button disabled={forget.status === "pending"} onClick={() => forget.submit(entry.id)}>Забыть</Button>}
     </li>)}</ul>}
+    {forget.error && <ErrorPanel error={forget.error} />}
     {recall.data?.items.length === 0 && <p>Записей нет.</p>}
     {recall.data?.truncated && <p>Показана часть найденных записей.</p>}
     {writable && !draft && <Button onClick={() => setDraft({ body: "", predecessor: null })}>Новая передача</Button>}

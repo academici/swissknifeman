@@ -1,7 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Health } from "../../api/generated/api";
-import type { DoctorResult, ListDeadOutboxResult, MigrationStatusResult, RetryOutboxResult } from "../../api/generated/platform";
+import type { FindOrphanBlobsView, PruneOrphanObjectsResult } from "../../api/generated/artifacts";
+import type {
+  DoctorResult, ListDeadOutboxResult, MigrationStatusResult, RepairStorageSafeResult,
+  RetryOutboxResult, VerifyStorageResult,
+} from "../../api/generated/platform";
 import { allowed, operatorError, segment, sendCommand, useCursor, withParams } from "../../api/hooks/workspace";
 import { useIdempotentMutation } from "../../api/idempotency";
 import { HttpTransport } from "../../api/transport";
@@ -123,6 +127,91 @@ function Outbox() {
   </section>;
 }
 
+function StorageIntegrity() {
+  const { transport } = useAuth();
+  const [verifyReport, setVerifyReport] = useState<VerifyStorageResult>();
+  const [verifyError, setVerifyError] = useState<unknown>();
+  const [verifying, setVerifying] = useState(false);
+  const [repairResult, setRepairResult] = useState<RepairStorageSafeResult>();
+  const [orphans, setOrphans] = useState<FindOrphanBlobsView>();
+  const [orphansError, setOrphansError] = useState<unknown>();
+  const [findingOrphans, setFindingOrphans] = useState(false);
+  const [pruneResult, setPruneResult] = useState<PruneOrphanObjectsResult>();
+
+  const repair = useIdempotentMutation(async (_: void, key) => {
+    const result = await sendCommand<RepairStorageSafeResult>(transport, { path: "/admin/storage/repair" }, key);
+    setRepairResult(result.data);
+    return result.data;
+  });
+
+  const prune = useIdempotentMutation(async (reportDigest: string, key) => {
+    const result = await sendCommand<PruneOrphanObjectsResult>(
+      transport,
+      {
+        path: "/admin/orphan-blobs/prune",
+        body: { report_digest: reportDigest, confirm: true },
+      },
+      key,
+    );
+    setPruneResult(result.data);
+    return result.data;
+  });
+
+  async function verify() {
+    if (verifying) return;
+    setVerifying(true);
+    setVerifyError(undefined);
+    try {
+      const { data } = await transport.request<VerifyStorageResult>("GET", "/api/v1/admin/storage/verify");
+      setVerifyReport(data);
+    } catch (error) {
+      setVerifyError(operatorError(error));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function findOrphans() {
+    if (findingOrphans) return;
+    setFindingOrphans(true);
+    setOrphansError(undefined);
+    try {
+      const { data } = await transport.request<FindOrphanBlobsView>("GET", "/api/v1/admin/orphan-blobs");
+      setOrphans(data);
+    } catch (error) {
+      setOrphansError(operatorError(error));
+    } finally {
+      setFindingOrphans(false);
+    }
+  }
+
+  return <section>
+    <h2>Целостность хранилища</h2>
+    <div className="toolbar">
+      <Button disabled={verifying} onClick={() => void verify()}>Проверить хранилище</Button>
+      <Button disabled={repair.status === "pending"} onClick={() => repair.submit(undefined)}>Исправить безопасные</Button>
+      <Button disabled={findingOrphans} onClick={() => void findOrphans()}>Найти осиротевшие блобы</Button>
+      <Button disabled={!orphans || !orphans.orphan_objects.length || prune.status === "pending"}
+        onClick={() => { if (orphans) prune.submit(orphans.report_digest); }}>Удалить осиротевшие блобы</Button>
+    </div>
+    {verifyError != null && <ErrorPanel error={verifyError} />}
+    {repair.error && <ErrorPanel error={operatorError(repair.error)} onRetry={repair.retry} />}
+    {verifyReport && <>
+      <p>Ошибки: {verifyReport.counts.error} · Предупреждения: {verifyReport.counts.warning} · Инфо: {verifyReport.counts.info}</p>
+      <Table rows={verifyReport.findings} rowKey={(r) => `${r.code}:${r.target.id}`} empty="Нарушений не найдено" columns={[
+        { id: "code", header: "Код", cell: (r) => escapeText(r.code) },
+        { id: "severity", header: "Важность", cell: (r) => escapeText(r.severity) },
+        { id: "detail", header: "Описание", cell: (r) => escapeText(r.detail) },
+      ]} />
+    </>}
+    {repairResult && <p role="status">Исправлено записей · {repairResult.repaired.length} (пропущено · {repairResult.skipped.length})</p>}
+    {orphansError != null && <ErrorPanel error={orphansError} />}
+    {prune.error && <ErrorPanel error={operatorError(prune.error)} onRetry={prune.retry} />}
+    {orphans && <p>Осиротевших объектов: {orphans.orphan_objects.length} · Отсутствующих: {orphans.missing_objects.length}</p>}
+    {pruneResult && <p role="status">Удалено объектов · {pruneResult.deleted}</p>}
+  </section>;
+}
+
 export default function HealthPage() {
   const { me } = useAuth();
   return <section><h1>Состояние системы</h1>
@@ -130,6 +219,7 @@ export default function HealthPage() {
     {allowed(me, "config.read") && <Diagnostics />}
     {/* The degraded route has a bearer token and the server checks admin.storage. */}
     {(!me || allowed(me, "admin.storage")) && <Migrations />}
+    {allowed(me, "admin.storage") && <StorageIntegrity />}
     {allowed(me, "admin.events") && <Outbox />}
   </section>;
 }

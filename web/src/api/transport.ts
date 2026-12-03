@@ -4,7 +4,7 @@ import { applyAuthHeaders, type AuthMaterial } from "./authMaterial";
 import { ApiError } from "./errors";
 import type { EventEnvelope } from "./generated/kernel";
 import type { SessionEvent } from "./generated/runtimes";
-import { subscribeAttempt } from "./live";
+import { subscribeAttempt, type LiveGap } from "./live";
 import { trackSubscription } from "./streamRegistry";
 import { EventStream, parseEventCursor, type EventStreamHandlers } from "./stream";
 
@@ -43,7 +43,10 @@ export interface StreamHandlers<T = EventEnvelope> {
   onError?(error: ApiError): void;
 }
 
-export type LiveHandlers = StreamHandlers<SessionEvent>;
+export interface LiveHandlers extends StreamHandlers<SessionEvent> {
+  onGap?(gap: LiveGap): void;
+  onEnd?(): void;
+}
 
 export interface Subscription {
   close(): void;
@@ -201,10 +204,12 @@ export class HttpTransport implements Transport {
     return subscribeAttempt(attemptId, {
       token: material.mode === "token" ? material.token : null,
       credentials: material.mode === "token" ? "omit" : "include",
+      ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
+      ...(this.options.clientVersion ? { clientVersion: this.options.clientVersion } : {}),
     }, {
       onEvent: (event) => handlers.onEvent(event),
-      onGap: () => undefined,
-      onEnd: () => undefined,
+      onGap: (gap) => handlers.onGap?.(gap),
+      onEnd: () => handlers.onEnd?.(),
       onError: (error) => {
         if (error instanceof ApiError) handlers.onError?.(error);
       },

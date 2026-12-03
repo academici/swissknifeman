@@ -90,3 +90,38 @@ it("issues scoped credentials once, copies exchange data and revokes an exchange
   expect(posts[2]).toMatchObject({ path: "/api/v1/tokens/token-a/revoke", idempotency: expect.any(String) });
   expect(JSON.stringify(sessionStorage)).not.toMatch(/skm_once|skm_pair_secret/);
 });
+
+it("rotates an active token and reveals the new secret once", async () => {
+  const rotatedSecret = "skm_rotated_once";
+  const posts: { path: string; idempotency: string | null }[] = [];
+  stubFetch(async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (init?.method === "POST") {
+      posts.push({ path: url.pathname, idempotency: new Headers(init.headers).get("Idempotency-Key") });
+      if (url.pathname === "/api/v1/tokens/token-a/rotate") {
+        return Response.json({
+          token_id: "token-b",
+          prefix: "skm_new",
+          secret: rotatedSecret,
+          expires_at: "2026-12-31T00:00:00Z",
+          previous_token_id: "token-a",
+          previous_expires_at: "2026-12-01T00:00:00Z",
+        });
+      }
+    }
+    if (url.pathname === "/api/v1/me") return Response.json({ ...testIdentity, effective_permissions: ["token.own"] });
+    if (url.pathname === "/api/v1/tokens") {
+      return Response.json({ items: [{ token_id: "token-a", name: "rotate-me", state: "active", prefix: "skm_old" }], next: null });
+    }
+    throw new Error(`Unexpected request ${url.pathname}`);
+  });
+  const user = userEvent.setup();
+  history.replaceState(null, "", "/admin/tokens");
+  render(<App initialToken="operator" />);
+  await user.click(await screen.findByRole("button", { name: "Ротировать rotate-me" }));
+  const confirm = within(await screen.findByRole("dialog", { name: "Ротация токена" }));
+  await user.click(confirm.getByRole("button", { name: "Подтвердить ротацию" }));
+  const reveal = within(await screen.findByRole("dialog", { name: "Секрет токена" }));
+  expect(reveal.getByLabelText("Секрет токена")).toHaveProperty("value", rotatedSecret);
+  expect(posts[0]).toMatchObject({ path: "/api/v1/tokens/token-a/rotate", idempotency: expect.any(String) });
+});

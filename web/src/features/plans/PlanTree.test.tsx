@@ -32,6 +32,36 @@ it("joins the paged outline by identity in server order, selects unitless items 
       const row = rows.find((r) => r.display_key === decodeURIComponent(path.split("/").at(-1)!));
       return Response.json({ ...row, document: { summary: "**Details**" }, links: {} });
     }
+    if (path.endsWith("/stats")) {
+      return Response.json({
+        counts: {},
+        items_per_phase: {},
+        units_per_item: {},
+        criteria_coverage: { total: 2, with_check_or_manual: 1, with_review: 1, unlinked: 0 },
+        requirements_coverage: { must_total: 3, must_implemented: 2 },
+        write_scope: { units_with_scope: 1, items_without_hints: 0 },
+        graph: { tasks: 4, edges: 3, max_width: 2 },
+        skeleton_phases: [],
+        materials_required: { execution: 0, review: 0, acceptance: 0 },
+      });
+    }
+    if (path.endsWith("/text")) {
+      return Response.json({
+        target_entity_id: "single",
+        pointer: "/summary",
+        text_digest: "sha256:x",
+        total_bytes: 11,
+        offset_bytes: 0,
+        end_offset_bytes: 11,
+        text: "**Details**",
+        truncated: false,
+        omitted_bytes: 0,
+        next_offset_bytes: null,
+      });
+    }
+    if (path.endsWith("/export.md")) {
+      return Response.json({ markdown: "# PLAN1", suggested_name: "plan-1.md", digest: "sha256:md" });
+    }
     if (path.endsWith("/ready-preview")) return Response.json({
       lanes: [{ kind: "task", tasks: ["P1.9"], route: null, batch_key: null }], limit: 3,
       waiting: [], conflicts: [], deferred: [], route_groups: [],
@@ -47,6 +77,8 @@ it("joins the paged outline by identity in server order, selects unitless items 
   await userEvent.click(nodes.getByRole("button", { name: "P1.9 · Alone" }));
   expect(await screen.findByText("single", { selector: "code" })).toBeTruthy();
   expect(await screen.findByText("Details", { selector: "strong" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Загрузить фрагмент текста" }));
+  expect(await screen.findByText("**Details**")).toBeTruthy();
   const parent = nodes.getByText("P1.1 · Parent", { selector: "summary" });
   expect(nodes.getByRole("button", { name: "P1.9 · Alone" }).compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(parent);
@@ -54,6 +86,11 @@ it("joins the paged outline by identity in server order, selects unitless items 
   expect(await screen.findByText("stable-unit", { selector: "code" })).toBeTruthy();
   expect(paths.some((url) => url.pathname.endsWith("/revisions/rev/entities/P1.1%2FU1"))).toBe(true);
   await waitFor(() => expect(paths.find((url) => url.pathname.endsWith("/events"))?.searchParams.get("after")).toBe("17"));
+  await userEvent.click(screen.getByRole("tab", { name: "Статистика" }));
+  expect(await screen.findByText("4")).toBeTruthy();
+  expect(screen.getByText("1/2")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Экспорт Markdown" }));
+  await waitFor(() => expect(paths.some((url) => url.pathname.endsWith("/plans/plan/export.md"))).toBe(true));
   await userEvent.click(screen.getByRole("tab", { name: "Предпросмотр" }));
   expect(await screen.findByText("task · P1.9")).toBeTruthy();
   await userEvent.type(screen.getByRole("textbox", { name: "Считать разрешёнными" }), "  Security review , , Release approval  ");

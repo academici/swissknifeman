@@ -611,3 +611,18 @@ it("shows the foreign save immediately and gates preview refresh until its snaps
   await screen.findByText("pin-two");
   expect(editor.calls.filter((call) => call.route === "/publication-preview").map((call) => call.body.expected_edit_version)).toEqual([1, 2]);
 });
+
+it("abandons an open draft with If-Match and returns to the plan", async () => {
+  const editor = setup((call) => {
+    if (call.route === "/abandon") return Response.json({ abandoned: true });
+    return undefined;
+  });
+  await screen.findByRole("heading", { name: "Delivery plan" });
+  await editor.user.click(button("Отказаться от черновика"));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Отказаться от черновика?" }));
+  await editor.user.click(dialog.getByRole("button", { name: "Отказаться" }));
+  await waitFor(() => expect(location.pathname).toBe("/plans/plan"));
+  const abandonCall = editor.calls.find((call) => call.route === "/abandon");
+  expect(abandonCall?.method).toBe("POST");
+  expect(abandonCall?.headers.get("If-Match")).toBe('W/"v1"');
+});

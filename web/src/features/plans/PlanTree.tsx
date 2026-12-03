@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EntityPageViewItemsItem, EntityView, RevisionView } from "../../api/generated/planning";
-import { useEntity, useRevision, useTreeOutline } from "../../api/hooks/planning";
+import { useEntity, useRevision, useText, useTreeOutline } from "../../api/hooks/planning";
 import { Markdown } from "../../components/content/Markdown";
 import { CopyId } from "../../components/data/CopyId";
 import { EmptyState } from "../../components/data/EmptyState";
@@ -36,10 +36,39 @@ function hierarchy(tree: RevisionView["tree"], rows: readonly EntityPageViewItem
   return children(tree?.phases, 0);
 }
 
-function EntityDetails({ entity, select }: { entity: EntityView; select(ref: string): void }) {
+function EntityTextFragment({ planId, revisionId, target, pointer }: {
+  planId: string; revisionId: string; target: string; pointer: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const fragment = useText(planId, { revisionId }, { target, pointer, max_bytes: 16_384 }, open);
+  return <>
+    <Button onClick={() => setOpen((value) => !value)}>
+      {open ? "Скрыть фрагмент текста" : "Загрузить фрагмент текста"}
+    </Button>
+    {open && (fragment.error ? <ErrorPanel error={fragment.error} /> : fragment.data
+      ? <pre>{escapeText(fragment.data.text)}</pre>
+      : <Skeleton />)}
+  </>;
+}
+
+function EntityDetails({ planId, revisionId, entity, select }: {
+  planId: string; revisionId: string; entity: EntityView; select(ref: string): void;
+}) {
+  const firstTextField = Object.entries(entity.document).find(([field, value]) =>
+    typeof value === "string" && (field.endsWith("_md") || ["goal", "summary", "why", "statement", "text", "description", "decision", "rationale"].includes(field)),
+  )?.[0];
   return <article style={{ flex: "1 1 24rem", minWidth: 0 }}>
     <h3>{escapeText(entity.display_key)} · {escapeText(entity.entity_kind)}</h3>
     <CopyId id={entity.entity_id} />
+    {firstTextField && (
+      <EntityTextFragment
+        key={`${entity.display_key}:${firstTextField}`}
+        planId={planId}
+        revisionId={revisionId}
+        target={entity.display_key}
+        pointer={`/${firstTextField}`}
+      />
+    )}
     {Object.entries(entity.document).map(([field, value]) =>
       typeof value === "string" && (field.endsWith("_md") || ["goal", "summary", "why", "statement", "text", "description", "decision", "rationale"].includes(field))
         ? <section key={field}><h4>{escapeText(field)}</h4><Markdown text={value} /></section> : null)}
@@ -74,6 +103,6 @@ export function PlanTree({ planId, revisionId }: { planId: string; revisionId: s
       </section>)}
     </div>
     {ref && (entity.error ? <ErrorPanel error={entity.error} onRetry={() => void entity.refetch()} />
-      : entity.data ? <EntityDetails entity={entity.data} select={setRef} /> : <Skeleton />)}
+      : entity.data ? <EntityDetails planId={planId} revisionId={revisionId} entity={entity.data} select={setRef} /> : <Skeleton />)}
   </div>;
 }

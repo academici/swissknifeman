@@ -25,6 +25,7 @@ import {
   canWrite, canWriteScope, compareDraft, compareRow, draftImport, draftIsStale, rebase, sameRowVersion, safeSettingValue,
   schemaKey, setDraftOp, startDraft, type BaseRow, type Draft, type DraftOp, type KeySpec,
 } from "../../components/schema-form/draft";
+import { HistoryDrawer } from "../../components/schema-form/HistoryDrawer";
 import { LevelPicker } from "../../components/schema-form/LevelPicker";
 import { PreviewDialog, type PreviewPolicy } from "../../components/schema-form/PreviewDialog";
 import { schemaTouchesSecret } from "../../components/schema-form/profile";
@@ -154,6 +155,7 @@ function SettingsEditor({ target, known, schema, explain, visibleReport, snapsho
   const [draft, setDraft] = useState<Draft>();
   const [preview, setPreview] = useState<{ draft: Draft; generation: number }>();
   const [importOpen, setImportOpen] = useState(false);
+  const [scopeHistoryOpen, setScopeHistoryOpen] = useState(false);
   const [row, setRow] = useState<RowIntent>();
   const [submittedPreview, setSubmittedPreview] = useState<typeof preview>();
   const [submittedRow, setSubmittedRow] = useState<RowIntent>();
@@ -335,6 +337,7 @@ function SettingsEditor({ target, known, schema, explain, visibleReport, snapsho
   return <>
     {chooser(Boolean(draft || row || importOpen || refreshing))}
     <ExportButton scope={target} />
+    <Button onClick={() => setScopeHistoryOpen(true)}>История области</Button>
     {scopedWriter && <Button disabled={!!draft || !!row || blocked} onClick={() => setImportOpen(true)}>Импорт</Button>}
     {!scopedWriter && <p>Область доступна для чтения.</p>}
     <SectionTree sections={chosen} active={active?.id} search={search} onSearch={setSearch} onSelect={setSection}
@@ -380,6 +383,7 @@ function SettingsEditor({ target, known, schema, explain, visibleReport, snapsho
     {importOpen && <ImportDialog scope={target} snapshot={snapshot} generation={explain.generation}
       blocked={blocked || !scopedWriter} policy={previewPolicy}
       onClose={() => setImportOpen(false)} onApplied={() => applied(false)} reload={reload} />}
+    {scopeHistoryOpen && <HistoryDrawer scope={target} registry={registry} onClose={() => setScopeHistoryOpen(false)} />}
     {row && rowSpec && !showConflict && !conflictLoading && <RowWriteDialog intent={row} spec={rowSpec} scope={target}
       stale={stale || lockStale || row.generation !== explain.generation}
       blocked={blocked || (loneLock ? !canLock(rowSpec) : !writable(rowSpec))}

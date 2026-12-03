@@ -47,7 +47,7 @@ function Integrations({ project }: { project: ProjectView }) {
     {selected && <QueryView query={data.desired}>{view => <JsonView value={view} />}</QueryView>}
     <h2>Политика хуков</h2>
     <label>Цель<select value={target} onChange={e => setTarget(e.target.value as GetHookPolicy["target"])}>
-      {["antigravity", "claude_code", "codex", "cursor", "grok"].map(t => <option key={t}>{t}</option>)}</select></label>
+      {["antigravity", "claude_code", "codex", "cursor", "gemini_cli", "grok"].map(t => <option key={t}>{t}</option>)}</select></label>
     <QueryView query={data.policy}>{view => <JsonView value={view} />}</QueryView>
     <h2>Подписки</h2>
     <QueryView query={data.subscriptions}>{page => <Table rows={page.items} rowKey={row => row.id} empty="Нет подписок" columns={[

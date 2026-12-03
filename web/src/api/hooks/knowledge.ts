@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../app/providers/AuthProvider";
 import type { WhoAmIView } from "../generated/access";
 import type { Uuid } from "../generated/kernel";
-import type { DeprecateLesson, LessonView, LessonsView, MemorySearchView, MemoryView, Remember } from "../generated/knowledge";
+import type { DeprecateLesson, ForgetResult, LessonView, LessonsView, MemorySearchView, MemoryView, Remember } from "../generated/knowledge";
 import { API_ROUTES } from "../generated/openapi";
 import { useIdempotentMutation } from "../idempotency";
 
@@ -44,6 +44,7 @@ export function useMemory(project: string, shared: boolean) {
   const cache = useQueryClient();
   const searchRoute = API_ROUTES.knowledge_search_memory;
   const rememberRoute = API_ROUTES.knowledge_remember;
+  const forgetRoute = API_ROUTES.knowledge_forget;
   const projectId = encodeURIComponent(project);
   const key = ["knowledge", "memory", project];
   const recall = useQuery({
@@ -59,7 +60,15 @@ export function useMemory(project: string, shared: boolean) {
     await transport.request(rememberRoute.method, rememberRoute.path.replace("{project_id}", projectId), { body, idempotencyKey });
     await cache.invalidateQueries({ queryKey: key });
   });
-  return { recall, remember };
+  const forget = useIdempotentMutation(async (entryId: Uuid, idempotencyKey) => {
+    const path = forgetRoute.path
+      .replace("{project_id}", projectId)
+      .replace("{entry_id}", encodeURIComponent(entryId));
+    const { data } = await transport.request<ForgetResult>(forgetRoute.method, path, { body: {}, idempotencyKey });
+    await cache.invalidateQueries({ queryKey: key });
+    return data;
+  });
+  return { recall, remember, forget };
 }
 
 export function useLessons(workspace: string, project: string | null, after: string | null) {

@@ -211,8 +211,13 @@ export function useTreeOutline(planId: string, revisionId: string) {
   });
 }
 
-export function useText(planId: string, source: PlanSource, params: Pick<P.ReadText, "target" | "pointer" | "offset_bytes" | "max_bytes">) {
-  return useSourceGet<P.TextFragmentView>(planId, source, "/text", params, true, true);
+export function useText(
+  planId: string,
+  source: PlanSource,
+  params: Pick<P.ReadText, "target" | "pointer" | "offset_bytes" | "max_bytes">,
+  enabled = true,
+) {
+  return useSourceGet<P.TextFragmentView>(planId, source, "/text", params, enabled, true);
 }
 
 export function useDiff(planId: string, source: PlanSource, against?: string) {

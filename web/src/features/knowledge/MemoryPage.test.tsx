@@ -99,3 +99,37 @@ it("retains the current project when an earlier recall resolves late", async () 
   expect(screen.queryByText("Previous project")).toBeNull();
   expect(screen.getByText("Current project")).toBeTruthy();
 });
+
+it("forgets a project memory entry with an idempotent command", async () => {
+  const posts: { path: string; idempotency: string | null }[] = [];
+  let forgotten = false;
+  stubFetch(async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === "/api/v1/me") {
+      return Response.json({
+        ...testIdentity,
+        permissions_by_scope: { work: ["memory.write"] },
+        effective_permissions: ["memory.write"],
+      });
+    }
+    if (init?.method === "POST" && url.pathname.endsWith("/forget")) {
+      posts.push({ path: url.pathname, idempotency: new Headers(init.headers).get("Idempotency-Key") });
+      forgotten = true;
+      return Response.json({ forgotten: 1 });
+    }
+    if (url.pathname.endsWith("/memory")) {
+      return Response.json({
+        items: forgotten ? [] : [{ id: "mem-1", kind: "fact", body: "Forgettable note", scope: { kind: "project" } }],
+      });
+    }
+    return Response.json({ workspace_id: "work" });
+  });
+  history.replaceState(null, "", "/memory?project_id=proj&workspace_id=work");
+  render(<App initialToken="test" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Забыть" }));
+  await waitFor(() => expect(screen.queryByText("Forgettable note")).toBeNull());
+  expect(posts).toEqual([
+    { path: "/api/v1/projects/proj/memory/mem-1/forget", idempotency: expect.any(String) },
+  ]);
+});

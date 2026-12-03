@@ -1,14 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { ApiError } from "../../api/errors";
 import type { DraftView, PlanView, SaveDraftDefsDraftChange, SaveDraftResult } from "../../api/generated/planning";
-import { planPath, useDraft, useDraftSavedVersion, usePlan, usePlanPermissions, useSaveDraft, useValidateDraft, type DraftSave } from "../../api/hooks/planning";
+import { planPath, useAbandonDraft, useDraft, useDraftSavedVersion, usePlan, usePlanPermissions, useSaveDraft, useValidateDraft, type DraftSave } from "../../api/hooks/planning";
 import { useScope } from "../../app/providers/ScopeProvider";
 import { SafeLink } from "../../components/content/SafeLink";
 import { EmptyState } from "../../components/data/EmptyState";
 import { ConflictPanel } from "../../components/feedback/ConflictPanel";
 import { ErrorPanel } from "../../components/feedback/ErrorPanel";
 import { Button } from "../../components/primitives/Button";
+import { ConfirmDialog } from "../../components/primitives/ConfirmDialog";
 import { Dialog } from "../../components/primitives/Dialog";
 import { Skeleton } from "../../components/primitives/Skeleton";
 import { appendPointer, isRecord, jsonEqual, own, pointerTokens, removeAtPointer, setAtPointer } from "../../components/schema-form/values";
@@ -236,8 +237,11 @@ function DraftEditor({ plan, draft, eventsCursor, reload, readError }: {
 }) {
   const planId = plan.plan_id;
   const draftId = draft.draft_id;
+  const navigate = useNavigate();
   const permissions = usePlanPermissions("plan", planId);
   const save = useSaveDraft(planId, draftId);
+  const abandon = useAbandonDraft(planId, draftId);
+  const [abandonOpen, setAbandonOpen] = useState(false);
   const [working, setWorking] = useState<WorkingCopy | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
   const [focus, setFocus] = useState<{ pointer: string } | null>(null);
@@ -392,7 +396,10 @@ function DraftEditor({ plan, draft, eventsCursor, reload, readError }: {
       {dirty && <Button disabled={save.isPending || !ready} onClick={() => {
         setWorking(null); setAcceptedVersion(version); setLostEntity(false); setFieldConflicts([]); save.reset(); setEpoch(epoch + 1);
       }}>Сбросить локальные правки</Button>}
+      {canEdit && <Button disabled={!ready || save.isPending || abandon.isPending}
+        onClick={() => setAbandonOpen(true)}>Отказаться от черновика</Button>}
     </div>
+    {abandon.error && <ErrorPanel error={abandon.error} />}
     {simulateOpen && <Dialog open title="Симуляция черновика" onClose={() => setSimulateOpen(false)}>
       <Suspense fallback={<Skeleton />}><SimulatePanel key={version} planId={planId}
         source={{ draftId: draft.draft_id, expectedEditVersion: version }} /></Suspense>
@@ -440,6 +447,13 @@ function DraftEditor({ plan, draft, eventsCursor, reload, readError }: {
     {rebaseOpen && <RebaseDialog planId={planId} draftId={draftId} version={version}
       onClose={() => setRebaseOpen(false)} onSuccess={(result) => {
         setRebaseOpen(false); save.reset(); setEpoch(epoch + 1); setAdoptVersion(result.edit_version);
+      }} />}
+    {abandonOpen && <ConfirmDialog open destructive title="Отказаться от черновика?"
+      description="Несохранённые правки и открытый черновик будут закрыты." confirmLabel="Отказаться"
+      onClose={() => setAbandonOpen(false)}
+      onConfirm={() => {
+        setAbandonOpen(false);
+        abandon.mutate(version, { onSuccess: () => { void navigate(planPath(planId)); } });
       }} />}
   </>;
 }

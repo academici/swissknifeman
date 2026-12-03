@@ -221,6 +221,8 @@ describe("Routes", () => {
       expect(screen.getByRole("textbox", { name: "Область" })).toBeTruthy();
     } else if (pattern === "/memory" || pattern === "/lessons" || pattern === "/learning") {
       expect(screen.getByText(pattern === "/memory" ? "Выберите проект." : "Выберите рабочее пространство.")).toBeTruthy();
+    } else if (pattern === "/") {
+      expect(screen.getByRole("heading", { name: "Рабочие пространства" })).toBeTruthy();
     } else if (pattern !== "*" && pattern !== "/login") {
       expect(screen.getByText("Раздел ещё не реализован.")).toBeTruthy();
     }

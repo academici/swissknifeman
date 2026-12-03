@@ -194,6 +194,37 @@ describe("HttpTransport", () => {
     fetch.mockRejectedValueOnce(cancelled);
     await expect(transport.request("GET", "/api/v1/me")).rejects.toBe(cancelled);
   });
+
+  it("forwards custom fetch, SKM-Client-Version, onGap and onEnd in live()", async () => {
+    const receivedGaps: unknown[] = [];
+    let ended = false;
+    const customFetch = stubFetch(async () => new Response(new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(enc.encode('id: 1\nevent: gap\ndata: {"reason":"buffer_evicted","after":0,"oldest":2}\n\n'));
+        controller.enqueue(enc.encode("event: end\ndata: {}\n\n"));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } }));
+    const transport = new HttpTransport({
+      fetch: customFetch,
+      getToken: () => "live-secret",
+      clientVersion: "9.8.7",
+    });
+    const sub = transport.live("attempt-1", {
+      onEvent: () => undefined,
+      onGap: (gap) => receivedGaps.push(gap),
+      onEnd: () => { ended = true; },
+    });
+    try {
+      await waitFor(() => expect(ended).toBe(true));
+      const [, init] = customFetch.mock.calls[0] ?? [];
+      expect(new Headers(init?.headers).get("SKM-Client-Version")).toBe("9.8.7");
+      expect(receivedGaps).toEqual([{ reason: "buffer_evicted", after: 0, oldest: 2 }]);
+    } finally {
+      sub.close();
+    }
+  });
 });
 
 describe("Query retry policy", () => {

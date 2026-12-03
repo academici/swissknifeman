@@ -60592,6 +60592,22 @@
             "schema": {
               "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
             }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
           }
         ],
         "responses": {
@@ -64384,6 +64400,22 @@
           },
           {
             "in": "query",
+            "name": "role_layer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/policy.permission-layer.v1"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_layer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/policy.permission-layer.v1"
+            }
+          },
+          {
+            "in": "query",
             "name": "interactive",
             "required": false,
             "schema": {
@@ -64440,6 +64472,22 @@
             "schema": {
               "minLength": 0,
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role_layer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/policy.permission-layer.v1"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_layer",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/policy.permission-layer.v1"
             }
           },
           {
@@ -65175,6 +65223,22 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_slug",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_slug",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
             }
           },
           {
@@ -69449,6 +69513,14 @@
             "schema": {
               "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
             }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
           }
         ],
         "responses": {
@@ -70232,6 +70304,38 @@
             "in": "path",
             "name": "run_id",
             "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mount",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tree_digest",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/digest"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
             "schema": {
               "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
             }
@@ -74216,6 +74320,14 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slug",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
             }
           },
           {

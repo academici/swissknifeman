@@ -124,6 +124,14 @@ class ContentOpener(Protocol):
 class SkmClient(Protocol):
     def dispatch(self, command: object, *, idempotency_key: str | None = None) -> object: ...
 
+    def dispatch_with_meta(
+        self, command: object, *, idempotency_key: str | None = None
+    ) -> tuple[object, bool]: ...
+
+    def safe_retry_deadline(self) -> datetime: ...
+
+    def dispatch_before(self, command: object, *, idempotency_key: str, safe_until: datetime) -> object: ...
+
     def ask(self, query: object) -> object: ...
 
     def ask_with_meta(self, query: object) -> tuple[object, QueryMeta]:
@@ -133,6 +141,16 @@ class SkmClient(Protocol):
     def events(
         self,
         *,
+        workspace_id: WorkspaceId,
+        after: int,
+        types: frozenset[str] | None = None,
+        wait_seconds: float = 0.0,
+    ) -> Iterator[EventEnvelope]: ...
+
+    def project_events(
+        self,
+        *,
+        project_id: ProjectId,
         workspace_id: WorkspaceId,
         after: int,
         types: frozenset[str] | None = None,

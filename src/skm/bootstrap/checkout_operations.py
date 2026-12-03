@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast, override
 from uuid import UUID, uuid4, uuid5
 
 from skm.adapters.git.identity_proof import IdentityProofCache
@@ -61,8 +61,10 @@ class _Record(Protocol):
 
 
 class _RetryClient(SkmClient, Protocol):
+    @override
     def safe_retry_deadline(self) -> datetime: ...
 
+    @override
     def dispatch_before(self, command: object, *, idempotency_key: str, safe_until: datetime) -> object: ...
 
 

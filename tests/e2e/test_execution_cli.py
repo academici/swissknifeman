@@ -34,8 +34,12 @@ def invoke(
     class DiagnosedClient:
         def __init__(self) -> None:
             self.dispatch = attached.dispatch
+            self.dispatch_with_meta = attached.dispatch_with_meta
+            self.safe_retry_deadline = attached.safe_retry_deadline
+            self.dispatch_before = attached.dispatch_before
             self.ask_with_meta = attached.ask_with_meta
             self.events = attached.events
+            self.project_events = attached.project_events
             self.upload_blob = attached.upload_blob
             self.open_file_version_content = attached.open_file_version_content
             self.new_idempotency_key = attached.new_idempotency_key

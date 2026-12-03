@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import re
 import ssl
@@ -112,6 +113,8 @@ def _pop_member(fields: dict[str, Any], name: str) -> Any:
 def _wire_value(value: Any, field: str) -> str:
     if field == "scope" and isinstance(value, dict):
         return encode_scope(cast("dict[str, Any]", value))
+    if isinstance(value, dict):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
     if type(value) is bool:
         return "true" if value else "false"
     if type(value) in (str, int, float):
@@ -527,12 +530,22 @@ class HttpSkmClient(SkmClient):
     def dispatch(self, command: object, *, idempotency_key: str | None = None) -> object:
         return self._json_request(command, command=True, key=idempotency_key)[0]
 
+    @override
+    def dispatch_with_meta(
+        self, command: object, *, idempotency_key: str | None = None
+    ) -> tuple[object, bool]:
+        result, headers = self._json_request(command, command=True, key=idempotency_key)
+        replayed = headers.get("Idempotency-Replayed", "").strip().lower() == "true"
+        return result, replayed
+
+    @override
     def safe_retry_deadline(self) -> datetime:
         """Read the safe limit observed on the last successful pinned project request."""
         if self._receipt_deadline is None:
             raise ValidationFailed(ErrorCode.CONFIG_INVALID, "Project API did not report retry retention")
         return self._receipt_deadline
 
+    @override
     def dispatch_before(self, command: object, *, idempotency_key: str, safe_until: datetime) -> object:
         if self._expected_instance_id is None or safe_until.tzinfo is None:
             raise ValidationFailed(
@@ -590,6 +603,7 @@ class HttpSkmClient(SkmClient):
             sleeper=self._sleeper,
         )
 
+    @override
     def project_events(
         self,
         *,

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from skm.application_bus.client import QueryMeta, SkmClient, StagedBlobRef
     from skm.kernel.clock import Clock, Monotonic
     from skm.kernel.events import EventEnvelope
-    from skm.kernel.ids import FileVersionId, WorkspaceId
+    from skm.kernel.ids import FileVersionId, ProjectId, WorkspaceId
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +58,19 @@ class RotatingClient:
     def dispatch(self, command: object, *, idempotency_key: str | None = None) -> object:
         return self._snapshot().dispatch(command, idempotency_key=idempotency_key)
 
+    def dispatch_with_meta(
+        self, command: object, *, idempotency_key: str | None = None
+    ) -> tuple[object, bool]:
+        return self._snapshot().dispatch_with_meta(command, idempotency_key=idempotency_key)
+
+    def safe_retry_deadline(self) -> datetime:
+        return self._snapshot().safe_retry_deadline()
+
+    def dispatch_before(self, command: object, *, idempotency_key: str, safe_until: datetime) -> object:
+        return self._snapshot().dispatch_before(
+            command, idempotency_key=idempotency_key, safe_until=safe_until
+        )
+
     def ask(self, query: object) -> object:
         return self._snapshot().ask(query)
 
@@ -74,6 +87,23 @@ class RotatingClient:
     ) -> Iterator[EventEnvelope]:
         return self._snapshot().events(
             workspace_id=workspace_id, after=after, types=types, wait_seconds=wait_seconds
+        )
+
+    def project_events(
+        self,
+        *,
+        project_id: ProjectId,
+        workspace_id: WorkspaceId,
+        after: int,
+        types: frozenset[str] | None = None,
+        wait_seconds: float = 0.0,
+    ) -> Iterator[EventEnvelope]:
+        return self._snapshot().project_events(
+            project_id=project_id,
+            workspace_id=workspace_id,
+            after=after,
+            types=types,
+            wait_seconds=wait_seconds,
         )
 
     def upload_blob(

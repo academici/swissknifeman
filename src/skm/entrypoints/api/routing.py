@@ -1,6 +1,7 @@
 """Immutable, framework-free HTTP wire declarations and DTO binding."""
 
 import copy
+import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from skm.kernel.actor import Actor
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import error_for
 from skm.kernel.ids import HostId
+from skm.kernel.json_types import JsonObject
 from skm.kernel.ports_uow import RequestMeta
 from skm.platform.schema.registry import SchemaRegistry
 
@@ -245,6 +247,14 @@ def _parameter(value: str, schemas: tuple[Any, ...]) -> Any:
         if value not in {"true", "false"}:
             _invalid("Invalid boolean parameter")
         return value == "true"
+    if any(kind == "object" or (isinstance(kind, list) and "object" in kind) for kind in types):
+        try:
+            parsed: object = json.loads(value)
+        except ValueError:
+            _invalid("Invalid JSON object parameter")
+        if not isinstance(parsed, dict):
+            _invalid("Invalid JSON object parameter")
+        return cast("JsonObject", parsed)
     return value
 
 

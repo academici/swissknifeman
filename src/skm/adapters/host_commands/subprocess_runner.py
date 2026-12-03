@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from datetime import datetime
@@ -55,6 +56,17 @@ class SubprocessHostCommandRunner(HostCommandRunner):
             return CommandResult(None, b"", b"", 0, True)
         if self._lookup_path and "PATH" not in env:
             env = {**env, "PATH": self._lookup_path}
+        if len(argv) == 3 and argv[0] == "which" and argv[1] == "--":
+            program = argv[2]
+            search_path = env.get("PATH", "")
+            candidate = (
+                str(cwd / program) if os.path.sep in program and not os.path.isabs(program) else program
+            )
+            found = shutil.which(candidate, path=search_path) if program else None
+            elapsed = int((time.monotonic() - started) * 1000)
+            if found is None:
+                return CommandResult(1, b"", b"", elapsed, False)
+            return CommandResult(0, f"{found}\n".encode(), b"", elapsed, False)
         try:
             # The platform runner owns the session/group, closes inherited fds and uses argv without a shell.
             result = run(

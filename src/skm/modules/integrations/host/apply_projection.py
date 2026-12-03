@@ -18,6 +18,7 @@ from skm.modules.integrations.domain.decisions import (
 )
 from skm.modules.integrations.domain.observed import AppliedFileRecord, FileKind
 from skm.modules.integrations.domain.ownership import ManagedBoundary, sha256_tagged
+from skm.modules.integrations.domain.presets import preset_of_renderer
 from skm.modules.integrations.domain.projection import (
     ApplyOutcome,
     LocalPreImageKey,
@@ -388,7 +389,13 @@ def _apply_one_plan(
         )
 
     prior_records = {r.relative_path: r for r in (applied_record_from_view(v) for v in applied_view.files)}
-    meta = collect_plan_meta(ctx, plan, prior_records=prior_records, provided=provided_meta)
+    meta = collect_plan_meta(
+        ctx,
+        plan,
+        prior_records=prior_records,
+        provided=provided_meta,
+        preset=preset_of_renderer(plan.renderer_version),
+    )
     peers = tuple(peer for peer in batch if peer.target is not plan.target)
     peer_writes = {(peer.target, write.relative_path): write for peer in peers for write in peer.writes}
     shared_skill_keep, shared_skill_digests = _check_apply_collisions(plan, meta, siblings, peer_writes)

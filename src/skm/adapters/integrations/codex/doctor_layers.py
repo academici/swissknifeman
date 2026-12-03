@@ -6,10 +6,13 @@ from collections.abc import Mapping, Sequence
 from typing import Final, Literal, cast
 
 from skm.kernel.errors import ValidationFailed
+from skm.kernel.json_types import JsonObject
 from skm.modules.integrations.domain.contracts import ClientLayer
+from skm.modules.integrations.domain.merged_json import parse_json_document
 from skm.modules.integrations.ports import CheckoutFs, UserHomeReader
 from skm.platform.config.sources.document import decode_document
 
+from .hooks import CODEX_HOOKS_PATH
 from .permissions import CODEX_MACHINE_LOCAL_KEYS
 
 __all__ = [
@@ -21,13 +24,14 @@ __all__ = [
 
 type _HomeLogical = Literal["codex.user_config"]
 
-CODEX_LAYER_SPECS: Final[tuple[tuple[str, str, str, str], ...]] = (
-    ("user", "home", "codex.user_config", "~/.codex/config.toml"),
-    ("project", "checkout", ".codex/config.toml", ".codex/config.toml"),
+CODEX_LAYER_SPECS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
+    ("user", "home", "codex.user_config", "~/.codex/config.toml", "toml"),
+    ("project", "checkout", ".codex/config.toml", ".codex/config.toml", "toml"),
+    ("hooks", "checkout", CODEX_HOOKS_PATH, CODEX_HOOKS_PATH, "json"),
 )
 
 
-def _parse_layer_bytes(layer_id: str, display_path: str, raw: bytes | None) -> ClientLayer:
+def _parse_layer_bytes(layer_id: str, display_path: str, fmt: str, raw: bytes | None) -> ClientLayer:
     if raw is None:
         return {
             "layer": layer_id,
@@ -35,6 +39,27 @@ def _parse_layer_bytes(layer_id: str, display_path: str, raw: bytes | None) -> C
             "exists": False,
             "valid": True,
             "data": None,
+            "error": None,
+        }
+
+    if fmt == "json":
+        try:
+            parsed_json = parse_json_document(raw)
+        except ValueError:
+            return {
+                "layer": layer_id,
+                "path": display_path,
+                "exists": True,
+                "valid": False,
+                "data": None,
+                "error": "invalid_json",
+            }
+        return {
+            "layer": layer_id,
+            "path": display_path,
+            "exists": True,
+            "valid": True,
+            "data": cast("JsonObject", parsed_json),
             "error": None,
         }
 
@@ -62,11 +87,11 @@ def _parse_layer_bytes(layer_id: str, display_path: str, raw: bytes | None) -> C
 
 
 def read_codex_layers(fs: CheckoutFs, home: UserHomeReader) -> tuple[ClientLayer, ...]:
-    """Read user (``~/.codex/config.toml``) and project (``.codex/config.toml``) layers without mutation."""
+    """Read user (``~/.codex/config.toml``), project (``.codex/config.toml``), and hooks layers."""
     layers: list[ClientLayer] = []
-    for layer_id, origin, selector, display_path in CODEX_LAYER_SPECS:
+    for layer_id, origin, selector, display_path, fmt in CODEX_LAYER_SPECS:
         raw = home.read(cast("_HomeLogical", selector)) if origin == "home" else fs.read(selector)
-        layers.append(_parse_layer_bytes(layer_id, display_path, raw))
+        layers.append(_parse_layer_bytes(layer_id, display_path, fmt, raw))
     return tuple(layers)
 
 

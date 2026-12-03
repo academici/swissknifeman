@@ -245,7 +245,7 @@ def offline_projection_doctor(
         )
     if project is not None and project != str(marker.project_id):
         raise ValidationFailed(ErrorCode.INVALID_REFERENCE, "Use the project UUID from the local checkout")
-    selected = tuple(dict.fromkeys(targets or ["claude_code", "codex", "cursor", "grok"]))
+    selected = tuple(dict.fromkeys(targets or (target.value for target in TargetId)))
     fs = LocalCheckoutFs(root, state_dir=config.state_dir)
     registry = default_target_registry()
     home = LocalUserHomeReader()

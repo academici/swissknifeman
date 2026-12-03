@@ -24,6 +24,7 @@ from skm.adapters.runtimes._cli_session.launch import (
     home_from_env,
     landlock_argv,
     prepare_client_home,
+    read_bounded_private_file,
     reject_secrets_in_argv,
     require_client_credentials,
     resolve_workdir,
@@ -244,7 +245,7 @@ def prepare_isolated_client_home(
         )
 
     if copy_credentials and not target_cred.is_file() and source_cred is not None and source_cred.is_file():
-        atomic_write(target_cred, source_cred.read_bytes(), mode=0o600, private=True)
+        atomic_write(target_cred, read_bounded_private_file(source_cred), mode=0o600, private=True)
 
     require_client_credentials(
         target_cred, has_env_auth=has_env_auth, runtime_id="codex", display_name="Codex"

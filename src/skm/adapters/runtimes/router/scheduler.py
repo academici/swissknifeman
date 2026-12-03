@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from threading import Lock
 from typing import TYPE_CHECKING, cast
 
@@ -14,7 +15,6 @@ from skm.platform.system_clock import SystemClock
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import datetime
 
     from skm.adapters.runtimes.pool.provider_pool import ProviderSlot, SlotModel
     from skm.kernel.clock import Clock
@@ -172,6 +172,22 @@ class Scheduler:
             slot = route.slot.slot_id
             if self._held.get(slot) is claim:
                 del self._held[slot]
+
+    def cooldown_failure(
+        self,
+        route: Route,
+        status: int,
+        headers: Mapping[str, str] | None = None,  # noqa: ARG002
+        *,
+        seconds: int = 15,
+    ) -> None:
+        if status not in {401, 403, 503, 529} or seconds <= 0:
+            return
+        with self._lock:
+            until = self._clock.now() + timedelta(seconds=seconds)
+            slot_id = route.slot.slot_id
+            previous = self._cooldowns.get(slot_id, until)
+            self._cooldowns[slot_id] = max(previous, until)
 
     def permits_floor(self, route: Route, pricing: Pricing | None, input_tokens: int, limit: int) -> bool:
         estimate = UsageReport(

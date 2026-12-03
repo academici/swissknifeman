@@ -110,16 +110,24 @@ def test_real_token_revocation_and_denied_audit(tmp_path):
 
 
 @pytest.mark.parametrize(("method", "media"), [("POST", "text/plain"), ("PATCH", "application/json")])
-def test_content_type_before_version_and_auth(tmp_path, method, media):
-    with make_world(tmp_path).client() as client:
-        result = client.request(
+def test_auth_and_version_before_content_type_and_body(tmp_path, method, media):
+    world = make_world(tmp_path)
+    with world.client() as client:
+        unauth = client.request(
             method,
             "/api/v1/tokens",
             content=b"{}",
             headers={"Content-Type": media, "SKM-Client-Version": "1.0.0"},
         )
-    assert result.status_code == 415
-    assert result.json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
+        assert (unauth.status_code, unauth.json()["code"]) == (401, "UNAUTHENTICATED")
+        wrong_type = client.request(
+            method,
+            "/api/v1/tokens",
+            content=b"{}",
+            headers={**world.headers, "Content-Type": media, "SKM-Client-Version": "1.0.0"},
+        )
+    assert wrong_type.status_code == 415
+    assert wrong_type.json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
 
 
 def test_error_secrets_and_internal_details_are_hidden(tmp_path):
@@ -189,14 +197,24 @@ def test_untrusted_bearer_cannot_poison_redactor_or_problem_fields(tmp_path, bea
     assert base.text(world.secret) == world.secret
 
 
-def test_body_limit_rejects_stream_before_auth_and_handler(tmp_path):
+def test_body_limit_rejects_unauth_before_stream_and_oversized_auth_stream(tmp_path):
     world = make_world(tmp_path)
     with world.client(settings={"api.limits.max_body_bytes": 4}) as client:
-        result = client.post(
+        unauth = client.post(
             "/api/v1/tokens", content=iter([b"123", b"456"]), headers={"Content-Type": "application/json"}
         )
+        assert (unauth.status_code, unauth.json()["code"]) == (401, "UNAUTHENTICATED")
+        result = client.post(
+            "/api/v1/tokens",
+            content=iter([b"123", b"456"]),
+            headers={**world.headers, "Content-Type": "application/json"},
+        )
         assert (result.status_code, result.json()["code"]) == (413, "PAYLOAD_TOO_LARGE")
-        result = client.post("/api/v1/tokens", content=b"12345", headers={"Content-Type": "text/plain"})
+        result = client.post(
+            "/api/v1/tokens",
+            content=b"12345",
+            headers={**world.headers, "Content-Type": "text/plain"},
+        )
         assert result.status_code == 413
 
 
@@ -219,7 +237,11 @@ def test_body_header_oversize_is_rejected_without_receiving(tmp_path):
         "path": "/api/v1/tokens",
         "raw_path": b"/api/v1/tokens",
         "query_string": b"",
-        "headers": [(b"host", b"127.0.0.1:8765"), (b"content-length", b"5")],
+        "headers": [
+            *[(key.lower().encode("ascii"), value.encode("ascii")) for key, value in world.headers.items()],
+            (b"host", b"127.0.0.1:8765"),
+            (b"content-length", b"5"),
+        ],
         "server": ("127.0.0.1", 8765),
         "client": ("127.0.0.1", 1),
     }
@@ -252,6 +274,8 @@ def test_route_limit_and_blob_length_media_policy(tmp_path):
         )
         assert result.json() == {"length": 6}
         result = client.post(
-            "/api/v1/upload", content=iter([b"1"]), headers={"Content-Type": "application/octet-stream"}
+            "/api/v1/upload",
+            content=iter([b"1"]),
+            headers={**world.headers, "Content-Type": "application/octet-stream"},
         )
         assert result.status_code == 411

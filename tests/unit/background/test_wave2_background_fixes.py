@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -13,8 +13,9 @@ from skm.background.learning_recompute import LearningRecompute
 from skm.background.vault_push import VaultPush
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import error_for
-from skm.kernel.ids import ProjectId, ScopeId
+from skm.kernel.ids import ProjectId, ScopeId, WorkspaceId
 from skm.kernel.scopes import ScopeKind, ScopeRecord
+from skm.modules.access.generated.views import MembershipView, PrincipalKind, Role
 from skm.modules.access.public import PrincipalView, WhoAmIView
 
 _NOW = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
@@ -64,8 +65,12 @@ def test_learning_recompute_tick_isolates_per_workspace_failures() -> None:
     seen: list[str] = []
     batches = [
         [
-            ScopeRecord(id=w1, kind=ScopeKind.WORKSPACE, parent_id=None, workspace_id=w1, created_at=_NOW),
-            ScopeRecord(id=w2, kind=ScopeKind.WORKSPACE, parent_id=None, workspace_id=w2, created_at=_NOW),
+            ScopeRecord(
+                id=w1, kind=ScopeKind.WORKSPACE, parent_id=None, workspace_id=WorkspaceId(w1), created_at=_NOW
+            ),
+            ScopeRecord(
+                id=w2, kind=ScopeKind.WORKSPACE, parent_id=None, workspace_id=WorkspaceId(w2), created_at=_NOW
+            ),
         ],
         [],
     ]
@@ -105,8 +110,8 @@ def test_learning_recompute_tick_isolates_per_workspace_failures() -> None:
             return {"recomputed": 3}
 
     svc = LearningRecompute(
-        _Bus(),
-        registry=_Registry(),
+        cast("Any", _Bus()),
+        registry=cast("Any", _Registry()),
         clock=_FixedClock(),
         ids=_SeqIds(),
         uow_factory=lambda *_a, **_kw: _UoW(),  # type: ignore[arg-type]
@@ -122,7 +127,7 @@ def test_vault_push_tick_drains_all_workspaces_despite_benign_missing_vault() ->
     identity = WhoAmIView(
         principal=PrincipalView(
             principal_id=uuid4(),
-            kind="service",
+            kind=PrincipalKind.SERVICE,
             display_name="worker",
             state="active",
             created_at=_NOW,
@@ -131,8 +136,22 @@ def test_vault_push_tick_drains_all_workspaces_despite_benign_missing_vault() ->
         ),
         token=None,
         memberships=(
-            SimpleNamespace(scope_kind="workspace", scope_id=w1, role="member"),
-            SimpleNamespace(scope_kind="workspace", scope_id=w2, role="member"),
+            MembershipView(
+                scope_id=w1,
+                scope_kind="workspace",
+                principal_id=uuid4(),
+                display_name="w1",
+                role=Role.MEMBER,
+                granted_at=_NOW,
+            ),
+            MembershipView(
+                scope_id=w2,
+                scope_kind="workspace",
+                principal_id=uuid4(),
+                display_name="w2",
+                role=Role.MEMBER,
+                granted_at=_NOW,
+            ),
         ),
         effective_permissions=(),
         modules={"exports": True},

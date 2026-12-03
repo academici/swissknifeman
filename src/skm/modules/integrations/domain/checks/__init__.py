@@ -21,6 +21,8 @@ def run_checks(ctx: DoctorContext) -> DoctorReport:
         checks.extend(clients.CURSOR_CHECKS)
     elif ctx.target is TargetId.CODEX:
         checks.extend(clients.CODEX_CHECKS)
+    elif ctx.target is TargetId.GEMINI_CLI:
+        checks.extend(clients.GEMINI_CLI_CHECKS)
     return summarize(tuple(result for check in checks for result in check(ctx)))
 
 

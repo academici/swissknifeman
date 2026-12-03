@@ -46,8 +46,8 @@ def test_scan_staged_blob_flags_secret_content() -> None:
         size_bytes=len(payload),
         media_type="text/plain",
         detected_media_type="text/plain",
-        backend_id=loc["backend_id"],
-        storage_key=loc["storage_key"],
+        backend_id=str(loc["backend_id"]),
+        storage_key=str(loc["storage_key"]),
     )
     rules = SafetyRules(
         secret_name_globs=(".env",),

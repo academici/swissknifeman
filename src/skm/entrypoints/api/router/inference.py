@@ -36,6 +36,7 @@ __all__ = ["CONVERSATION_MODEL_PREFIX", "Invocation", "dispatch", "error_reply",
 
 CONVERSATION_MODEL_PREFIX = "claude-code:"
 _RETRY_STATUSES = frozenset({401, 403, 408, 429})
+_COOLDOWN_FAILURE_STATUSES = frozenset({401, 403, 503, 529})
 
 
 def json_reply(status: int, value: dict[str, Any]) -> Reply:
@@ -132,6 +133,8 @@ async def dispatch(generation: RouterGeneration, request: Invocation, output: Ex
                     return
                 if result.status == 400 and result.body and fallback is None:
                     fallback = Reply(400, result.headers or {}, result.body)
+                if result.status in _COOLDOWN_FAILURE_STATUSES:
+                    generation.scheduler.cooldown_failure(route, result.status, result.headers)
                 if result.status != 429:
                     break
                 if result.body:

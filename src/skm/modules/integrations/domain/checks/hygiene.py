@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from skm.modules.integrations.domain.hook_rules import safe_shell_words
 from skm.modules.integrations.domain.presets import dart_package_name
@@ -163,34 +163,68 @@ def _matches_tool(matcher: object, tool: str) -> bool:
         return False
 
 
+def _has_safe_dirs_guard(commands: object) -> bool:
+    if not isinstance(commands, list | tuple):
+        return False
+    for command in cast("Sequence[object]", commands):
+        if not isinstance(command, str):
+            continue
+        try:
+            words = safe_shell_words(command)
+        except ValueError:
+            continue
+        if (
+            words
+            and words[0].rsplit("/", 1)[-1] == "skm-hook"
+            and "--surface" in words
+            and words[words.index("--surface") + 1 : words.index("--surface") + 2] == ("security.safe_dirs",)
+        ):
+            return True
+    return False
+
+
+def _hooks_source(ctx: DoctorContext) -> tuple[object, bool]:
+    settings = ctx.effective
+    if ctx.target in {TargetId.CODEX, TargetId.GROK, TargetId.CURSOR}:
+        hooks_layer = next(
+            (
+                mapping(layer.get("data")).get("hooks")
+                for layer in ctx.layers
+                if layer.get("layer") == "hooks" and layer.get("valid") is True
+            ),
+            None,
+        )
+        hooks = hooks_layer if hooks_layer is not None else settings.get("hooks")
+        disabled = (
+            mapping(settings.get("features")).get("hooks") is False if ctx.target is TargetId.CODEX else False
+        )
+        return hooks, disabled
+    return settings.get("hooks"), settings.get("disableAllHooks") is True
+
+
 def laravel_db_guard(ctx: DoctorContext) -> tuple[CheckResult, ...]:
+    if ctx.target is TargetId.ANTIGRAVITY:
+        return ()
     composer = ctx.hygiene.files.get("composer.json", "")
     testcase = ctx.hygiene.files.get("tests/TestCase.php", "")
     laravel = '"laravel/framework"' in composer or (
         r"Illuminate\Foundation\Testing" in testcase and "phpunit.xml" in ctx.hygiene.files
     )
-    event, tool = (
-        ("BeforeTool", "run_shell_command") if ctx.target is TargetId.GEMINI_CLI else ("PreToolUse", "Bash")
-    )
-    settings = ctx.effective
-    groups = mapping(settings.get("hooks")).get(event)
-    commands = (
-        command
-        for group in (groups if isinstance(groups, list) else ())
-        if _matches_tool(mapping(group).get("matcher"), tool)
-        for command in hook_commands(mapping(group).get("hooks"))
-    )
-    guarded = False
-    for command in commands:
-        try:
-            words = safe_shell_words(command)
-        except ValueError:
+    event, tool = {
+        TargetId.GEMINI_CLI: ("BeforeTool", "run_shell_command"),
+        TargetId.CURSOR: ("beforeShellExecution", "bash"),
+    }.get(ctx.target, ("PreToolUse", "Bash"))
+    hooks_obj, disabled = _hooks_source(ctx)
+    groups = mapping(hooks_obj).get(event)
+    commands: list[str] = []
+    for group in groups if isinstance(groups, list) else ():
+        entry = mapping(group)
+        if not _matches_tool(entry.get("matcher"), tool):
             continue
-        guarded |= (
-            words[0].rsplit("/", 1)[-1] == "skm-hook"
-            and "--surface" in words
-            and words[words.index("--surface") + 1 : words.index("--surface") + 2] == ("security.safe_dirs",)
-        )
+        if isinstance(entry.get("command"), str):
+            commands.append(str(entry["command"]))
+        commands.extend(hook_commands(entry.get("hooks")))
+    guarded = _has_safe_dirs_guard(commands)
     return finding(
         ctx,
         "hygiene.laravel_db_guard",
@@ -198,7 +232,7 @@ def laravel_db_guard(ctx: DoctorContext) -> tuple[CheckResult, ...]:
         "Laravel database guard",
         (
             [("composer.json", "Laravel checkout has no active SAFE_DIRS database guard")]
-            if laravel and (not guarded or settings.get("disableAllHooks") is True)
+            if laravel and (not guarded or disabled)
             else []
         ),
     )

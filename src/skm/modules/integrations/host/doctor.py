@@ -424,6 +424,8 @@ def doctor_context(
         "PreToolUse",
         "PostToolUse",
         "PostToolUseFailure",
+        "BeforeTool",
+        "AfterTool",
         "SubagentStop",
         "Stop",
         "PermissionRequest",

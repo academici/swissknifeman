@@ -133,6 +133,7 @@ def _make_request(
     model: str = "grok-4.7",
     prompt: str = "Inspect repository and verify contract.",
     secret_token: str | None = "skm-grok-secret-token-998877",
+    tools: frozenset[str] = frozenset(),
 ) -> AgentRequest:
     workdir = tmp_path / "workdir"
     workdir.mkdir(parents=True, exist_ok=True)
@@ -166,7 +167,7 @@ def _make_request(
             fs_write=write_rules,
             commands=CommandRules("none" if role is RoleId.SCOUT else "any", (), (), ()),
             network=NetworkRules(network_mode, ()),
-            tools=frozenset(),
+            tools=tools,
             external_effects=frozenset(),
         ),
         isolation_profile=isolation_profile,
@@ -313,13 +314,14 @@ def test_grok_argv_rendering_landlock_grants_and_stdin_prompt(tmp_path: Path) ->
     assert str(user_home) not in ll_argv
     assert str(user_home / ".grok") not in ll_argv
 
-    # 2. Reviewer with existing vendor dir gets --protect <workdir> and --rw <workdir>/vendor.
+    # 2. Reviewer with existing vendor dir and WebSearch gets --protect <workdir> and --rw <workdir>/vendor.
     rev_req = _make_request(
         tmp_path / "rev",
         role=RoleId.REVIEWER,
         writable=False,
         network_mode="any",
         isolation_profile=IsolationProfile.LANDLOCK,
+        tools=frozenset({"Read", "WebSearch"}),
     )
     vendor_dir = Path(rev_req.workdir) / "vendor"
     vendor_dir.mkdir()
@@ -332,6 +334,21 @@ def test_grok_argv_rendering_landlock_grants_and_stdin_prompt(tmp_path: Path) ->
     )
     assert "--disable-web-search" not in rev_plan.grok_argv
     assert str(vendor_dir.resolve()) in rev_plan.command.argv
+    rev_no_tool = _make_request(
+        tmp_path / "rev-no-tool",
+        role=RoleId.REVIEWER,
+        writable=False,
+        network_mode="any",
+        isolation_profile=IsolationProfile.LANDLOCK,
+    )
+    rev_no_tool_plan = build_launch_plan(
+        rev_no_tool,
+        binary_path=str(binary),
+        step_dir=tmp_path / "rev-no-tool-step",
+        ownership=ProcessOwnership(rev_no_tool.process_owner, "pgroup_best_effort", "grok/rev"),
+        host_environ={},
+    )
+    assert "--disable-web-search" in rev_no_tool_plan.grok_argv
 
     # 3. Writable executor with session resume gets --rw <workdir> and --resume.
     exec_req = _make_request(

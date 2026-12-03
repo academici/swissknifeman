@@ -8,6 +8,7 @@ same for all of them.
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ __all__ = [
     "home_from_env",
     "landlock_argv",
     "prepare_client_home",
+    "read_bounded_private_file",
     "reject_secrets_in_argv",
     "require_client_credentials",
     "resolve_workdir",
@@ -176,6 +178,31 @@ def env_auth_present(request: AgentRequest, host_environ: Mapping[str, str], nam
         or name in request.secret_env
         for name in names
     )
+
+
+def read_bounded_private_file(path: Path, *, max_bytes: int = 1024 * 1024) -> bytes:
+    """Read a regular non-symlink file up to ``max_bytes`` using ``O_NOFOLLOW``."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                raise ValidationFailed(
+                    ErrorCode.RUNTIME_INVALID_REQUEST,
+                    f"credential file {path.name} must be a regular file within {max_bytes} bytes",
+                )
+            data = stream.read(max_bytes + 1)
+    except OSError as exc:
+        raise ValidationFailed(
+            ErrorCode.RUNTIME_INVALID_REQUEST,
+            f"cannot safely read credential file {path.name}",
+        ) from exc
+    if len(data) > max_bytes:
+        raise ValidationFailed(
+            ErrorCode.RUNTIME_INVALID_REQUEST,
+            f"credential file {path.name} exceeds {max_bytes} bytes",
+        )
+    return data
 
 
 def require_client_credentials(

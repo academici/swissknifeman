@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 from skm.kernel.json_types import JsonObject
 from skm.modules.integrations.domain.reports import CheckResult
 
 from .context import DoctorContext, finding, mapping
 
-__all__ = ["CODEX_CHECKS", "CURSOR_CHECKS"]
+__all__ = ["CODEX_CHECKS", "CURSOR_CHECKS", "GEMINI_CLI_CHECKS", "check_gemini_cli_target"]
 
 
 def _cursor_hooks(ctx: DoctorContext):
@@ -131,5 +132,35 @@ def hooks_feature_disabled(ctx: DoctorContext) -> tuple[CheckResult, ...]:
     )
 
 
+def check_gemini_cli_target(ctx: DoctorContext) -> tuple[CheckResult, ...]:
+    problems: list[tuple[str | None, str]] = [
+        (str(layer.get("path")), "Layer is unreadable or invalid JSON")
+        for layer in ctx.layers
+        if layer.get("valid") is not True
+    ]
+    for layer in ctx.layers:
+        if layer.get("valid") is not True:
+            continue
+        data = layer.get("data")
+        if data is not None and not isinstance(data, Mapping):
+            problems.append((str(layer.get("path")), "Settings root must be a JSON object"))
+    return finding(ctx, "gemini_cli.layers_readable", "error", "Settings layers parse", problems)
+
+
+def gemini_hooks_disabled(ctx: DoctorContext) -> tuple[CheckResult, ...]:
+    return finding(
+        ctx,
+        "gemini_cli.hooks_disabled",
+        "warning",
+        "Native hooks enabled",
+        (
+            [(".gemini/settings.json", "disableAllHooks=true disables native hooks")]
+            if ctx.effective.get("disableAllHooks") is True
+            else []
+        ),
+    )
+
+
 CURSOR_CHECKS = (single_writer_overlap, duplicate_hook_registrations, compat_binding_notice)
 CODEX_CHECKS = (layers_readable, project_overrides_machine_key, hooks_feature_disabled)
+GEMINI_CLI_CHECKS = (check_gemini_cli_target, gemini_hooks_disabled)

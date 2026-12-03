@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -42,7 +42,7 @@ def test_validate_draft_rejects_float_and_supports_readonly_queries(mem_h: Any) 
             plan_id=p1.plan_id,
             draft_id=d1.draft_id,
             expected_edit_version=d1.edit_version,
-            document=_base_spec_doc(),
+            document=cast("Any", _base_spec_doc()),
         ),
         idempotency_key="idem-save",
     )
@@ -57,9 +57,7 @@ def test_validate_draft_rejects_float_and_supports_readonly_queries(mem_h: Any) 
         idempotency_key="idem-pub",
     )
     _ = rev
-    p2 = mem_h.client.dispatch(
-        CreatePlan(project_id=mem_h.proj, title="Plan Two"), idempotency_key="idem-p2"
-    )
+    p2 = mem_h.client.dispatch(CreatePlan(project_id=mem_h.proj, title="Plan Two"), idempotency_key="idem-p2")
     meta = RequestMeta("req_" + "1" * 26, Surface.CLI, None, mem_h.clock.now())
     with mem_h.app.uow_factory(meta, readonly=True) as uow:
         queries = uow.repo(PlanningQueries)

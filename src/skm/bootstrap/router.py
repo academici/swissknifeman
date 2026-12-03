@@ -247,7 +247,7 @@ def _remotes(
             proxy = LocalProxyBridge(private.proxy, allowed_hosts=frozenset({host_entry}))
             bridge_url = resources.enter_context(proxy).url
         key = _secret(str(private.api_key_ref), resolvers).reveal() if private.api_key_ref else None
-        remotes[slot.slot_id] = RouterUpstream(
+        upstream = RouterUpstream(
             base,
             credential=key,
             protocol=protocol,
@@ -256,6 +256,8 @@ def _remotes(
             provider_routing=private.provider_routing,
             verify=verify,
         )
+        resources.callback(upstream.close)
+        remotes[slot.slot_id] = upstream
     return remotes
 
 
@@ -294,6 +296,8 @@ class RouterState:
             or len(set(clients.values()) | {management}) != len(clients) + 1
         ):
             raise ValueError("router keys must be distinct and client names nonempty")
+        if any(secret.reveal().startswith("skm-hop-") for secret in (*clients.values(), management)):
+            raise ValueError("router keys must not use the reserved skm-hop- prefix")
         hold = config.get("hold_max_s", 0)
         if type(hold) not in (int, float) or not math.isfinite(hold) or not 0 <= hold <= 60:
             raise ValueError("invalid hold_max_s")

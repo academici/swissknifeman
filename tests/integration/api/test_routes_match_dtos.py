@@ -266,7 +266,11 @@ def test_save_draft_binds_raw_and_wrapped_http_bodies(tmp_path, monkeypatch, met
         assert dto.to_json() == expected
         return fake(to_json=lambda: {"edit_version": 5})
 
-    monkeypatch.setattr(world.core.bus, "dispatch", dispatch)
+    monkeypatch.setattr(
+        world.core.bus,
+        "dispatch_with_meta",
+        lambda dto, **kwargs: (dispatch(dto, **kwargs), False),
+    )
     registry = fake(command=lambda dto: SPECS[route.bus_name])
     headers = {
         **world.headers,
@@ -323,7 +327,7 @@ def test_optional_if_match_uses_header_or_preserves_body(
         if_match_to="expected_row_version",
     )
     world = make_world(tmp_path)
-    monkeypatch.setattr(world.core.bus, "dispatch", lambda dto, **kwargs: dto)
+    monkeypatch.setattr(world.core.bus, "dispatch_with_meta", lambda dto, **kwargs: (dto, False))
     registry = fake(command=lambda dto: SPECS[operation])
     with world.client(route_table=RouteTable([route]), registry=registry) as client:
         for headers, data, expected in [

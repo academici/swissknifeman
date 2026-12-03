@@ -29,6 +29,7 @@ from skm.kernel.errors import CapabilityUnavailable, ValidationFailed
 from skm.kernel.isolation import IsolationProfile
 from skm.modules.runtimes.domain.capability import SelfLoadedSource
 from skm.modules.runtimes.domain.classes import RoleId
+from skm.platform.fs.atomic_write import atomic_write
 from skm.platform.process.environment import build_env
 
 from .detect import GeminiCliDetector, ProbedBinary, apply_probe_to_capabilities
@@ -196,7 +197,12 @@ class GeminiCliRuntime(CliAgentRuntime[ProbedBinary]):
         home = ensure_private_dir(step / "gemini-home")
         temp = ensure_private_dir(step / "tmp")
         settings = home / "settings.json"
-        settings.write_text(json.dumps(_SETTINGS, sort_keys=True), encoding="utf-8")
+        atomic_write(
+            settings,
+            json.dumps(_SETTINGS, sort_keys=True).encode("utf-8"),
+            mode=0o600,
+            private=True,
+        )
         allowed_env = (_API_KEY, *_TLS_ENV)
         extra = {key: value for key, value in request.extra_env.items() if key in allowed_env}
         if secret := request.secret_env.get(_API_KEY):

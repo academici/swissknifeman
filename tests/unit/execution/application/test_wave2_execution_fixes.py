@@ -34,9 +34,7 @@ def _start_one_run(exec_side: Any) -> Any:
 
 
 def test_task_ancestor_keys_and_material_applies_to_task() -> None:
-    assert task_ancestor_keys("P1.2/U3#gate") == frozenset(
-        {"P1.2/U3#gate", "P1.2/U3", "P1.2", "P1"}
-    )
+    assert task_ancestor_keys("P1.2/U3#gate") == frozenset({"P1.2/U3#gate", "P1.2/U3", "P1.2", "P1"})
     assert material_applies_to_task({"is_global": True, "applies_to": ()}, "P1.2/U3")
     assert material_applies_to_task({"global": True, "applies_to": ()}, "P1.2/U3")
     assert material_applies_to_task({"applies_to": ("P1",)}, "P1.2/U3")
@@ -69,9 +67,7 @@ def test_collapse_final_only_keeps_paired_multi_round_reviewers() -> None:
     ]
 
 
-def test_stage_deadline_reads_check_spec_definition_timeout_seconds(
-    side: Any, monkeypatch: Any
-) -> None:
+def test_stage_deadline_reads_check_spec_definition_timeout_seconds(side: Any, monkeypatch: Any) -> None:
     started = _start_one_run(side)
     now = side.clock.now()
     with side.uow() as uow:
@@ -102,9 +98,7 @@ def test_stage_deadline_reads_check_spec_definition_timeout_seconds(
     with side.uow(readonly=True) as uow:
         uow.repo(RunRepository).get(started.run_id)
         ctx = SimpleNamespace(config=SimpleNamespace(get=lambda _k: 0, resolved_keys=lambda: ()))
-        deadline, limits = stage_deadline(
-            uow, ctx, attempt, stage, {"budgets.attempt.max_stage_seconds": 0}
-        )
+        deadline, limits = stage_deadline(uow, ctx, attempt, stage, {"budgets.attempt.max_stage_seconds": 0})
         assert deadline == now + timedelta(seconds=180)
         assert limits["stage_seconds"] == 180
 
@@ -178,6 +172,5 @@ def test_schedule_ready_tasks_activates_queued_run(side: Any) -> None:
         assert updated_run.status is RunStatus.RUNNING
         assert not updated_run.queued
         assert any(
-            t.status is not TaskStatus.BLOCKED
-            for t in uow.repo(TaskRepository).list_for_run(started.run_id)
+            t.status is not TaskStatus.BLOCKED for t in uow.repo(TaskRepository).list_for_run(started.run_id)
         )

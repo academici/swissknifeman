@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from copy import copy
+from threading import Lock
 from typing import TYPE_CHECKING, cast
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -98,6 +101,36 @@ class RouterUpstream:
         self._bridge_url = bridge_url
         self._routing = dict(provider_routing)
         self._verify = verify
+        self._client_lock = Lock()
+        self._clients: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
+
+    def _http_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        with self._client_lock:
+            client = self._clients.get(loop)
+            if client is None or client.is_closed:
+                client = httpx.AsyncClient(
+                    proxy=self._bridge_url,
+                    verify=self._verify,
+                    trust_env=False,
+                    timeout=httpx.Timeout(60, connect=10),
+                )
+                self._clients[loop] = client
+            return client
+
+    def close(self) -> None:
+        with self._client_lock:
+            entries = list(self._clients.items())
+            self._clients.clear()
+        for loop, client in entries:
+            if client.is_closed:
+                continue
+            if loop.is_running():
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(lambda c=client: asyncio.create_task(c.aclose()))
+            elif not loop.is_closed():
+                with suppress(RuntimeError):
+                    loop.run_until_complete(client.aclose())
 
     def prepare(self) -> RouterUpstream:
         """Snapshot an OAuth file per request so host-side rotations take effect."""
@@ -139,15 +172,8 @@ class RouterUpstream:
             )
             content = json.dumps({**body, "provider": routing}).encode()
         try:
-            async with (
-                httpx.AsyncClient(
-                    proxy=self._bridge_url,
-                    verify=self._verify,
-                    trust_env=False,
-                    timeout=httpx.Timeout(60, connect=10),
-                ) as client,
-                client.stream("POST", base + path, headers=outgoing, content=content) as response,
-            ):
+            client = self._http_client()
+            async with client.stream("POST", base + path, headers=outgoing, content=content) as response:
                 yield UpstreamResponse(response)
         except (httpx.HTTPError, httpx.InvalidURL):
             raise UpstreamError("upstream request failed") from None

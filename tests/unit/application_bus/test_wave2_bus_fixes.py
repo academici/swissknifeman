@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import cast
 from uuid import uuid4
 
 from fakes.demo_module import Echo
 from skm.application_bus._outbox_delivery import _dead_reason
+from skm.application_bus.bus import Bus
 from skm.application_bus.client import EmbeddedClient
 from skm.application_bus.ports import OutboxItem, OutboxStore
 from skm.kernel.actor import Actor, PrincipalKind
@@ -23,7 +25,7 @@ def test_embedded_client_meta_preserves_explicit_idempotency_key() -> None:
         actor = Actor(backend.seed.principal_id, PrincipalKind.HUMAN, "user")
         base_meta = RequestMeta("req-1", Surface.CLI, None, backend.clock.now())
         client = EmbeddedClient(
-            backend.app(),
+            cast("Bus", backend.app()),
             actor=actor,
             clock=backend.clock,
             ids=backend.ids,
@@ -35,7 +37,7 @@ def test_embedded_client_meta_preserves_explicit_idempotency_key() -> None:
         assert derived.request_id == "req-1"
         assert derived.idempotency_key == "explicit-key"
         with_existing = EmbeddedClient(
-            backend.app(),
+            cast("Bus", backend.app()),
             actor=actor,
             clock=backend.clock,
             ids=backend.ids,
@@ -117,7 +119,7 @@ def test_project_events_advances_cursor_past_foreign_project_events() -> None:
     backend = MemoryTestBackend()
     try:
         client = EmbeddedClient(
-            backend.app(),
+            cast("Bus", backend.app()),
             actor=Actor(backend.seed.principal_id, PrincipalKind.HUMAN, "user"),
             clock=backend.clock,
             ids=backend.ids,

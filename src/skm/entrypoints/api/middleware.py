@@ -24,6 +24,7 @@ from skm.platform.system_clock import SystemClock
 
 from .auth import (
     authenticate,
+    canonical_origin,
     is_db_free_public,
     is_loopback_host,
     is_loopback_peer,
@@ -128,8 +129,6 @@ class HTTPBoundary:
             ),
             _DEFAULT_BODY_POLICY,
         )
-        body = await self._body(request, receive, policy)
-        self._content_type(request, policy, body)
         check_version(request, self._min_client_version)
         if request.scope["path"] != "/health/live":
             await self.health.refresh()
@@ -146,6 +145,8 @@ class HTTPBoundary:
             )
         self._instance(request)
         await authenticate(request, self.core, self._web_auth)
+        body = await self._body(request, receive, policy)
+        self._content_type(request, policy, body)
         keys = request.headers.getlist("idempotency-key")
         if len(keys) > 1 or (keys and _KEY.fullmatch(keys[0]) is None):
             raise error_for(ErrorCode.SCHEMA_INVALID, "Invalid Idempotency-Key")
@@ -218,13 +219,13 @@ class HTTPBoundary:
         origins = request.headers.getlist("origin")
         if not origins:
             return
+        expected = canonical_origin(str(request.scope["scheme"]), request.headers["host"])
+        origin_scheme, sep, origin_host = origins[0].partition("://")
+        normalized = canonical_origin(origin_scheme, origin_host) if sep else origins[0].lower()
         if (
             len(origins) != 1
             or origins[0] == "null"
-            or (
-                origins[0] != f"{request.scope['scheme']}://{request.headers['host']}"
-                and origins[0] not in self._cors_origins
-            )
+            or (normalized != expected and origins[0] not in self._cors_origins)
         ):
             raise error_for(ErrorCode.ORIGIN_REJECTED, "The Origin is not allowed")
         if origins[0] in self._cors_origins:

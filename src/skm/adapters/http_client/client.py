@@ -460,6 +460,19 @@ class HttpSkmClient(SkmClient):
         except OSError as error:
             _LOG.error("worker.spool.replay_failed", exc=error)
 
+    def _resolve_route_path(self, route: Route, fields: dict[str, Any]) -> str:
+        if route.bus_name == "planning.get_revision" and fields.get("revision_id") is None:
+            if fields.pop("current", None) is True:
+                fields["revision_id"] = "current"
+            elif isinstance(rev_no := fields.get("revision_no"), int):
+                fields["revision_id"] = f"r{rev_no}"
+                fields.pop("revision_no", None)
+        path = route.path
+        for param, field in route.path_params.items():
+            value = _pop_member(fields, field)
+            path = path.replace("{" + param + "}", quote(_wire_value(value, field), safe=""))
+        return path
+
     def _send_json(
         self,
         route: Route,
@@ -469,10 +482,7 @@ class HttpSkmClient(SkmClient):
         key: str | None,
         safe_until: datetime | None,
     ) -> tuple[object, httpx.Headers]:
-        path = route.path
-        for param, field in route.path_params.items():
-            value = _pop_member(fields, field)
-            path = path.replace("{" + param + "}", quote(_wire_value(value, field), safe=""))
+        path = self._resolve_route_path(route, fields)
         for param in route.path_guards:
             if self._run_scope_id is None:
                 raise ValidationFailed(

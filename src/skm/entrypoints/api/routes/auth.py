@@ -152,7 +152,7 @@ async def _parse_json_object(request: Request) -> dict[str, Any]:
         raise error_for(ErrorCode.SCHEMA_INVALID, "JSON body is required")
     try:
         parsed = await request.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise error_for(ErrorCode.SCHEMA_INVALID, "Invalid JSON body") from exc
     if not isinstance(parsed, dict):
         raise error_for(ErrorCode.SCHEMA_INVALID, "Body must be a JSON object")

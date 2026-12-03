@@ -238,7 +238,7 @@ def create_router_app(state: RouterState, *, on_start: Callable[[], None] | None
                     else dedup_key(
                         client,
                         request.method,
-                        request.url.path,
+                        path,
                         model,
                         body,
                         headers,

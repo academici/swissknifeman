@@ -166,12 +166,15 @@ async def _attempt(
         output.reply(error_reply(409, "conversation already has a turn or incompatible worker settings"))
         result.committed = True
     except (UpstreamError, CliUnavailable, OSError, SkmError):
-        pass
+        if result.committed:
+            output.mark_unjoinable()
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         # Untrusted upstream JSON may violate either wire protocol.
-        if route.slot.transport == "cli_subprocess" and not result.committed:
-            output.reply(error_reply(400, "invalid CLI inference request"))
-            result.committed = True
+        if result.committed:
+            output.mark_unjoinable()
+        elif route.slot.transport == "cli_subprocess":
+            out = error_reply(400, "invalid CLI inference request")
+            result.status, result.body, result.headers = out.status, out.body or b"", out.headers
     return result
 
 
@@ -288,12 +291,15 @@ async def _remote_stream(
                         valid = meaningful(path, parse_event(wire))
             if not result.committed and valid:
                 output.reply(Reply(response.status, response.headers))
-                result.committed = result.success = True
+                result.committed = True
                 for wire in preface:
                     await output.push(wire)
                 preface.clear()
             if terminal(target, event):
+                result.success = True
                 break
+        if result.committed:
+            result.success = True
 
 
 async def _cli(

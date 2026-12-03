@@ -23,7 +23,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 from uvicorn import Config, Server
 
-from skm.application_bus.client import EmbeddedClient, SkmClient
+from skm.application_bus.client import EmbeddedClient
 from skm.application_bus.middleware import is_waiting
 from skm.application_bus.registry import BusRegistry, IdempotencyMode
 from skm.bootstrap.composition import App
@@ -64,7 +64,7 @@ from .static import BrowserHistory, serve_static
 __all__ = ["build_routes", "call_bus", "create_app", "serve_asgi"]
 
 
-def _request_client(request: Request, host_metadata: HostMetadataFactory | None = None) -> SkmClient:
+def _request_client(request: Request, host_metadata: HostMetadataFactory | None = None) -> EmbeddedClient:
     core: App = request.app.state.core
     basis = request_auth_basis(request)
     client = core.client(actor=basis.actor, surface=Surface.API)
@@ -82,6 +82,14 @@ async def call_bus(
     if command:
         return await run_bus(client.dispatch, dto)
     return await run_bus(client.ask, dto)
+
+
+async def call_bus_with_meta(
+    request: Request, dto: object, *, host_metadata: HostMetadataFactory | None = None
+) -> tuple[object, bool]:
+    client = _request_client(request, host_metadata)
+    run_bus = getattr(request.app.state, "run_bus", run_in_threadpool)
+    return await run_bus(client.dispatch_with_meta, dto)
 
 
 async def _migrations(request: Request) -> JSONResponse:
@@ -455,7 +463,12 @@ def build_routes(table: RouteTable, registry: BusRegistry) -> tuple[BaseRoute, .
             ):
                 raise ValueError(f"Route/bus metadata drift: {route.bus_name}")
             endpoint = _endpoint(route, schemas)
-        routes.append(Route(route.path, endpoint, methods=[route.method], name=route.effective_operation_id))
+        starlette_path = (
+            route.path[:-5] + "{ref:path}" if route.path.endswith("/entities/{ref}") else route.path
+        )
+        routes.append(
+            Route(starlette_path, endpoint, methods=[route.method], name=route.effective_operation_id)
+        )
     return tuple(routes)
 
 
@@ -497,7 +510,7 @@ def _endpoint(route: WireRoute, schemas: SchemaRegistry) -> Callable[[Request], 
             raw = await request.body()
             try:
                 body = await request.json() if raw else {}
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise error_for(ErrorCode.SCHEMA_INVALID, "Invalid JSON body") from exc
             if not isinstance(body, dict):
                 raise error_for(ErrorCode.SCHEMA_INVALID, "Body must be an object")
@@ -517,9 +530,10 @@ def _endpoint(route: WireRoute, schemas: SchemaRegistry) -> Callable[[Request], 
             version=version,
         )
         cursor: int | None = None
+        replayed = False
         try:
             if route.command is not None:
-                result = await call_bus(request, dto, command=True, host_metadata=route.host_metadata)
+                result, replayed = await call_bus_with_meta(request, dto, host_metadata=route.host_metadata)
             else:
                 client = _request_client(request, route.host_metadata)
                 run_bus = getattr(request.app.state, "run_bus", run_in_threadpool)
@@ -540,7 +554,7 @@ def _endpoint(route: WireRoute, schemas: SchemaRegistry) -> Callable[[Request], 
         waiting = is_waiting(result) or (
             isinstance(outcome, dict) and cast("dict[str, Any]", outcome).get("kind") == "waiting"
         )
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {"Idempotency-Replayed": "true"} if replayed else {}
         if not waiting and route.success_status == 201:
             if route.bus_name == "workspace.create_workspace":
                 headers["Location"] = f"/api/v1/workspaces/{payload['workspace_id']}"

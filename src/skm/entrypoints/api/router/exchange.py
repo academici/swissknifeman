@@ -40,6 +40,7 @@ class Exchange:
         self._reply: Reply | None = None
         self._changed = asyncio.Event()
         self._done = False
+        self._evicted: set[object] = set()
         self.task = asyncio.create_task(self._run(produce))
 
     def _notify(self) -> None:
@@ -54,6 +55,10 @@ class Exchange:
             self._done = True
             self._notify()
 
+    def mark_unjoinable(self) -> None:
+        self.joinable = False
+        self._notify()
+
     def reply(self, reply: Reply) -> None:
         self._reply = reply
         self._notify()
@@ -64,7 +69,8 @@ class Exchange:
         return subscriber
 
     def leave(self, subscriber: object) -> None:
-        del self._positions[subscriber]
+        self._positions.pop(subscriber, None)
+        self._evicted.discard(subscriber)
         self._notify()
 
     async def push(self, frame: bytes) -> None:
@@ -74,6 +80,13 @@ class Exchange:
             self.joinable = False
             minimum = min(self._positions.values(), default=self._offset + len(self._frames))
             if minimum == self._offset:
+                if len(self._positions) > 1:
+                    lagging = [sub for sub, pos in self._positions.items() if pos == self._offset]
+                    for sub in lagging:
+                        del self._positions[sub]
+                        self._evicted.add(sub)
+                    self._notify()
+                    continue
                 await self._changed.wait()
                 continue
             self._size -= len(self._frames.pop(self._offset))
@@ -97,6 +110,8 @@ class Exchange:
             return
         index = self._positions[subscriber]
         while True:
+            if subscriber in self._evicted:
+                raise RuntimeError("slow subscriber evicted from router stream")
             if index in self._frames:
                 await send({"type": "http.response.body", "body": self._frames[index], "more_body": True})
                 index += 1

@@ -168,7 +168,7 @@ def _operation_payload(operation: MachineOperation, body: JsonObject) -> JsonObj
         field_types = {"project_id": UUID, "mount": str, "targets": list}
         required = {"project_id"}
         if operation in ("integrations.plan", "integrations.apply"):
-            field_types["force_conflicts"] = bool
+            field_types.update(force_conflicts=bool, preset=str)
         if operation == "integrations.apply":
             field_types.update(restore_pre_image=bool, plan_digests=list)
             required.add("plan_digests")

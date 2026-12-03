@@ -13,7 +13,9 @@ import shutil
 import threading
 import time
 from abc import abstractmethod
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
@@ -56,6 +58,8 @@ __all__: list[str] = []
 
 _RETRY_AFTER_CLASSES: Final = frozenset({ErrorClass.RATE_LIMIT, ErrorClass.QUOTA})
 _WAIT_SECONDS: Final = 0.05
+_MAX_COMPLETED_RESULTS: Final = 128
+_MAX_RETAINED_SESSIONS: Final = 256
 _LOG = get_logger("adapters.runtimes")
 
 type OwnershipKind = Literal["cgroup", "container", "pgroup_best_effort"]
@@ -257,6 +261,7 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         self._auth_state = AuthState.UNKNOWN
         self._lock = threading.RLock()
         self._sessions: dict[str, _ManagedSession] = {}
+        self._completed_results: OrderedDict[str, tuple[SessionHandle, RuntimeResult]] = OrderedDict()
 
     # Adapter-specific hooks ------------------------------------------------------------------
 
@@ -606,12 +611,21 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
 
     @override
     def result(self, handle: SessionHandle) -> RuntimeResult:
+        with self._lock:
+            cached = self._completed_results.get(handle.request_id)
+            if cached is not None and cached[0] is handle:
+                return cached[1]
         managed = self._lookup(handle)
         with managed.cond:
             while not managed.done:
                 managed.cond.wait(timeout=_WAIT_SECONDS)
         res = managed.cli_session.result()
         self._update_auth_from_result(res)
+        with self._lock:
+            self._sessions.pop(handle.request_id, None)
+            self._completed_results[handle.request_id] = (handle, res)
+            while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
+                self._completed_results.popitem(last=False)
         return res
 
     def _drive_session(self, managed: _ManagedSession) -> None:
@@ -635,6 +649,21 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
                 with managed.cond:
                     managed.done = True
                     managed.cond.notify_all()
+                with self._lock:
+                    if len(self._sessions) > _MAX_RETAINED_SESSIONS:
+                        for req_id in list(self._sessions):
+                            if len(self._sessions) <= _MAX_RETAINED_SESSIONS:
+                                break
+                            evicted = self._sessions.get(req_id)
+                            if evicted is not None and evicted.done:
+                                self._sessions.pop(req_id, None)
+                                with suppress(SkmError, RuntimeError):
+                                    self._completed_results[req_id] = (
+                                        evicted.handle,
+                                        evicted.cli_session.result(),
+                                    )
+                        while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
+                            self._completed_results.popitem(last=False)
 
     def _update_auth_from_result(self, res: RuntimeResult) -> None:
         with self._lock:

@@ -113,6 +113,22 @@ def codex_network_access(request: AgentRequest, proxy_bridge: LocalProxyBridge |
     return network.mode in ("any", "allowlist")
 
 
+def _allowlist_domains(hosts: tuple[str, ...]) -> list[str]:
+    domains: set[str] = set()
+    for pattern in hosts:
+        if pattern.startswith("["):
+            inner, sep, rest = pattern[1:].partition("]")
+            domains.add(
+                inner if sep and (not rest or (rest.startswith(":") and rest[1:].isdecimal())) else pattern
+            )
+        elif pattern.count(":") > 1:
+            domains.add(pattern)
+        else:
+            host, _, port = pattern.rpartition(":")
+            domains.add(host if port.isdecimal() else pattern)
+    return sorted(domains)
+
+
 def render_codex_config_toml(request: AgentRequest, *, proxy_bridge: LocalProxyBridge | None = None) -> str:
     """Render minimal isolated ``config.toml`` with explicit request MCP servers and zero secrets."""
     secret_values = tuple(secret.reveal() for secret in request.secret_env.values())
@@ -141,11 +157,7 @@ def render_codex_config_toml(request: AgentRequest, *, proxy_bridge: LocalProxyB
                 "[features.network_proxy.domains]",
             )
         )
-        domains: set[str] = set()
-        for pattern in network.hosts:
-            host, _, port = pattern.rpartition(":")
-            domains.add(host if port.isdecimal() else pattern)
-        lines.extend(f'{_toml_string(host)} = "allow"' for host in sorted(domains))
+        lines.extend(f'{_toml_string(host)} = "allow"' for host in _allowlist_domains(network.hosts))
     for server in sorted(request.mcp_servers, key=lambda item: item.name):
         if not _SAFE_MCP_NAME_RE.fullmatch(server.name):
             raise ValueError(f"invalid MCP server name: {server.name!r}")

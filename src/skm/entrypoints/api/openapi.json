@@ -66559,6 +66559,25 @@
             "schema": {
               "$ref": "#/components/schemas/integrations.defs.v1/$defs/TargetId"
             }
+          },
+          {
+            "in": "query",
+            "name": "preset",
+            "required": false,
+            "schema": {
+              "default": null,
+              "enum": [
+                "php-project",
+                "php-package",
+                "dart-project",
+                "dart-package",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {

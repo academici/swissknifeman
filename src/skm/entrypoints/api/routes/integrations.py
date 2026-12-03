@@ -75,7 +75,11 @@ ROUTES: tuple[Route, ...] = (
         DesiredProjectionView,
         query=GetDesiredProjection,
         path_params={"project_id": "project_id"},
-        query_params={"checkout_binding_id": "checkout_binding_id", "target": "target"},
+        query_params={
+            "checkout_binding_id": "checkout_binding_id",
+            "target": "target",
+            "preset": "preset",
+        },
         body="none",
         tags=("integrations",),
     ),

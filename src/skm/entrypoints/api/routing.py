@@ -182,7 +182,8 @@ def encode_scope(value: Mapping[str, Any]) -> str:
         if not settings and kind == "instance" and identifier in (None, _NIL_UUID)
         else scope
     )
-    if (_settings_scope(scope) if settings else expected) != dict(value):
+    actual = {k: v for k, v in value.items() if k != "label"} if settings else dict(value)
+    if (_settings_scope(scope) if settings else expected) != actual:
         _invalid("Invalid scope")
     return wire
 
@@ -294,7 +295,12 @@ class RouteTable:
             by_type.setdefault(route.dto_type, route)
             pattern = re.escape(route.path)
             for name in names:
-                pattern = pattern.replace(re.escape("{" + name + "}"), f"(?P<{name}>[^/]+)")
+                leaf_pattern = (
+                    "(?P<ref>[^/]+(?:/[^/]+)*)"
+                    if name == "ref" and route.path.endswith("/entities/{ref}")
+                    else f"(?P<{name}>[^/]+)"
+                )
+                pattern = pattern.replace(re.escape("{" + name + "}"), leaf_pattern)
             patterns.append((route, re.compile(pattern)))
         object.__setattr__(self, "_routes", entries)
         object.__setattr__(self, "_by_type", MappingProxyType(by_type))

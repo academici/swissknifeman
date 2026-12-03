@@ -61,7 +61,16 @@ class _QueryRoute(Route):
             if target in fields and fields[target] != value:
                 raise error_for(ErrorCode.SCHEMA_INVALID, f"Conflicting values for {target}")
             fields[target] = value
-        return super().bind(fields, path, scalars, **kwargs)
+        resolved_path = dict(path)
+        if self.query is planning.GetRevision and "revision_id" in resolved_path:
+            raw_rev = resolved_path["revision_id"]
+            if raw_rev == "current":
+                resolved_path.pop("revision_id")
+                fields["current"] = True
+            elif raw_rev.isdigit() or (raw_rev.startswith("r") and raw_rev[1:].isdigit()):
+                resolved_path.pop("revision_id")
+                fields["revision_no"] = int(raw_rev.lstrip("r"))
+        return super().bind(fields, resolved_path, scalars, **kwargs)
 
 
 ROUTES: tuple[Route, ...] = (

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from skm.application_bus.host import HostContext
+from skm.bootstrap.instance_secrets import is_http_client
 from skm.bootstrap.modules import MANIFESTS
 from skm.entrypoints.cli.commands import CommandGroup, SubParsers
 from skm.entrypoints.cli.commands.workspace import resolve_workspace_id
@@ -22,6 +23,7 @@ from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import (
     CapabilityUnavailable,
     InternalError,
+    NotFound,
     PreconditionFailed,
     ValidationFailed,
 )
@@ -174,6 +176,18 @@ def resolve_host_view(
         assert isinstance(view, workspace.HostView)  # noqa: S101
         return view
     if parsed.form is RefForm.SLUG:
+        if is_http_client(ctx.client):
+            after: str | None = None
+            while True:
+                page = ctx.client.ask(workspace.ListHosts(workspace_id=ws_id, after=after, limit=100))
+                assert isinstance(page, workspace.ListHostsView)  # noqa: S101
+                for item in page.items:
+                    if item.name == parsed.text:
+                        return item
+                if page.next is None:
+                    break
+                after = str(page.next)
+            raise NotFound(ErrorCode.NOT_FOUND, "Host not found", details={"name": parsed.text})
         view = ctx.client.ask(workspace.GetHost(name=parsed.text, workspace_id=ws_id))
         assert isinstance(view, workspace.HostView)  # noqa: S101
         return view

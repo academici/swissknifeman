@@ -8,7 +8,16 @@ from threading import Lock
 
 __all__ = ["DedupKey", "Inflight", "dedup_key"]
 
-type DedupKey = tuple[str, str, str, str, str, bool, str]
+type DedupKey = tuple[
+    str,
+    str,
+    str,
+    str,
+    str,
+    bool,
+    str,
+    tuple[str | None, str | None, str | None],
+]
 
 
 def dedup_key(
@@ -21,7 +30,15 @@ def dedup_key(
     *,
     hot_pool: bool = False,
 ) -> DedupKey | None:
-    if hot_pool or "x-conversation-id" in headers or model.startswith("claude-code:"):
+    folded = {k.lower(): v for k, v in headers.items()}
+    if (
+        hot_pool
+        or "x-conversation-id" in folded
+        or "x-skm-cwd" in folded
+        or model.startswith("claude-code:")
+        or "previous_response_id" in body
+        or "conversation" in body
+    ):
         return None
     canonical = dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
     response_format = dumps(body.get("response_format", body.get("text")), sort_keys=True)
@@ -33,6 +50,7 @@ def dedup_key(
         sha256(canonical.encode()).hexdigest(),
         body.get("stream") is True,
         response_format,
+        (folded.get("anthropic-version"), folded.get("anthropic-beta"), folded.get("accept")),
     )
 
 

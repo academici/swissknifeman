@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -15,8 +16,13 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 
 from skm.adapters.runtimes import apply_proxy_env
-from skm.adapters.runtimes.pool.shallow_home import ShallowHome, read_wallet_credentials, validate_directory
-from skm.kernel.errors import SkmError
+from skm.adapters.runtimes.pool.shallow_home import (
+    ShallowHome,
+    read_wallet_credentials,
+    validate_directory,
+    write_wallet_credentials,
+)
+from skm.kernel.errors import SkmError, ValidationFailed
 from skm.platform.fs.atomic_write import assert_safe_replace_target
 from skm.platform.fs.file_lock import FileLock, LockTimeout
 from skm.platform.process.environment import build_env
@@ -111,6 +117,7 @@ def worker_home(
                 assert_safe_replace_target(lock_path)
                 lock = FileLock(lock_path)
                 with lock.hold(timeout_seconds=3):
+                    _reconcile_pending_wallet(wallet)
                     original = layout.stage("claude_code")
                 if config.write_back:
                     cleanup.callback(_persist_wallet, lock, layout, original)
@@ -129,12 +136,42 @@ def worker_home(
     return provision
 
 
+def _reconcile_pending_wallet(wallet: Path) -> None:
+    pending = sorted(
+        wallet.glob(".credentials.pending.*"),
+        key=lambda p: p.stat().st_mtime_ns if p.is_file() else 0,
+        reverse=True,
+    )
+    if pending:
+        newest = pending[0]
+        target = wallet / ".credentials.json"
+        with suppress(OSError, SkmError):
+            if not target.exists() or newest.stat().st_mtime_ns > target.stat().st_mtime_ns:
+                write_wallet_credentials(target, newest.read_bytes())
+        for stale in pending:
+            with suppress(FileNotFoundError):
+                stale.unlink()
+
+
 def _persist_wallet(lock: FileLock, layout: ShallowHome, original: bytes | None) -> None:
     assert_safe_replace_target(lock.path)
-    with lock.hold(timeout_seconds=30):
-        # Another worker or accounts exec may have refreshed the wallet during this turn.
-        if read_wallet_credentials(layout.wallet / ".credentials.json") == original:
-            layout.persist("claude_code", original)
+    try:
+        with lock.hold(timeout_seconds=30):
+            # Another worker or accounts exec may have refreshed the wallet during this turn.
+            if read_wallet_credentials(layout.wallet / ".credentials.json") == original:
+                layout.persist("claude_code", original)
+    except LockTimeout:
+        staged = layout.session_home / ".credentials.json"
+        with suppress(OSError, ValueError, RecursionError):
+            if staged.is_file():
+                raw = staged.read_bytes()
+                if raw != original and len(raw) <= 1_048_576 and isinstance(json.loads(raw), dict):
+                    pending = layout.wallet / f".credentials.pending.{os.getpid()}"
+                    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                    try:
+                        os.write(fd, raw)
+                    finally:
+                        os.close(fd)
 
 
 class ConversationBusy(Exception):
@@ -224,6 +261,7 @@ class _Worker:
         self.answer: dict[str, Any] | None = None
         self._stdout_line: bytearray | None = bytearray()
         self.ready = Event()
+        self._awaiting_turn = False
         self.writer: Thread | None = None
         try:
             root = Path(
@@ -293,13 +331,15 @@ class _Worker:
         if not isinstance(message, dict):
             return
         result = cast("dict[str, Any]", message)
-        if result.get("type") == "result" and not self.ready.is_set():
+        if result.get("type") == "result" and self._awaiting_turn and not self.ready.is_set():
+            self._awaiting_turn = False
             self.answer = result
             self.ready.set()
 
     def turn(self, prompt: str, cancel: Event, deadline: float) -> CliResult:
         self.answer = None
         self.ready.clear()
+        self._awaiting_turn = True
         event = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         wire = json.dumps(event).encode() + b"\n"
         write_failed = Event()
@@ -312,14 +352,17 @@ class _Worker:
 
         self.writer = Thread(target=write, name="skm-router-cli-input", daemon=True)
         self.writer.start()
-        while not self.ready.wait(0.05):
-            if (
-                cancel.is_set()
-                or write_failed.is_set()
-                or monotonic() >= deadline
-                or self.process.wait(0) is not None
-            ):
-                raise CliUnavailable("worker did not produce a result")
+        try:
+            while not self.ready.wait(0.05):
+                if (
+                    cancel.is_set()
+                    or write_failed.is_set()
+                    or monotonic() >= deadline
+                    or self.process.wait(0) is not None
+                ):
+                    raise CliUnavailable("worker did not produce a result")
+        finally:
+            self._awaiting_turn = False
         if cancel.is_set():
             raise CliUnavailable("worker turn was cancelled")
         self.writer.join(timeout=0.5)
@@ -400,6 +443,7 @@ class CliBridge:
             not request.hot
             or not request.cwd.is_absolute()
             or not cwd.is_dir()
+            or cwd == self.root
             or not any(cwd.is_relative_to(root) for root in self._grants.get(request.client_id, ()))
         ):
             raise ValueError("cwd is outside this client's hot-pool grant")
@@ -483,7 +527,10 @@ class CliBridge:
         with ExitStack() as resources:
             encoded = json.dumps(request.schema, ensure_ascii=False, allow_nan=False)
             schema = _private_text(resources, self.root, encoded)
-            load_user_json_schema(schema)
+            try:
+                load_user_json_schema(schema)
+            except ValidationFailed as exc:
+                raise ValueError(exc.message) from exc
             prompt = f"{request.prompt}\nReturn only JSON matching this schema:\n{encoded}"
             for _ in range(4):  # Initial attempt plus at most three retries.
                 result = worker.turn(prompt, cancel, deadline)

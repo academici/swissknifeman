@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 import stat
 import struct
 import sys
+import threading
 from collections.abc import Callable, Generator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from time import monotonic, time
@@ -20,6 +23,8 @@ _SOCKET = "hookd.sock"
 _MAX_MESSAGE = 1_048_576 + 4096
 _READ_SECONDS = 2.0
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_MAX_SERVE_WORKERS = 8
+_UMASK_LOCK = threading.Lock()
 
 
 @contextmanager
@@ -168,18 +173,55 @@ def _receive(peer: socket.socket, deadline: float) -> bytes:
     raise ValueError("hookd message exceeds its size limit")
 
 
+def _cleanup_stale_socket(fd: int, address: str) -> bool:
+    try:
+        st = os.stat(_SOCKET, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISSOCK(st.st_mode) or not _private(st, 0o600) or st.st_nlink != 1:
+        return False
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(0.2)
+        try:
+            probe.connect(address)
+        except ConnectionRefusedError:
+            pass
+        except OSError:
+            return False
+        else:
+            return False
+    try:
+        current = os.stat(_SOCKET, dir_fd=fd, follow_symlinks=False)
+        if os.path.samestat(st, current):
+            os.unlink(_SOCKET, dir_fd=fd)
+            return True
+    except FileNotFoundError:
+        return True
+    return False
+
+
 @contextmanager
 def listen(environ: Mapping[str, str]) -> Generator[socket.socket]:
     with _open_runtime(environ, create=True) as (path, fd), socket.socket(socket.AF_UNIX) as listener:
         # This is the only listener in the foreground daemon. The bind is atomic and never replaces
         # an existing entry. Set permissions at creation time instead of chmod'ing a pathname.
-        mask = os.umask(0o177)
-        try:
-            _check_runtime_path(path, fd)
-            listener.bind(_address(path, fd))
-            entry = _socket_entry(fd)
-        finally:
-            os.umask(mask)
+        with _UMASK_LOCK:
+            mask = os.umask(0o177)
+            try:
+                _check_runtime_path(path, fd)
+                addr = _address(path, fd)
+                try:
+                    listener.bind(addr)
+                except OSError as err:
+                    if err.errno != errno.EADDRINUSE:
+                        raise
+                    _check_runtime_path(path, fd)
+                    if not _cleanup_stale_socket(fd, addr):
+                        raise
+                    listener.bind(addr)
+                entry = _socket_entry(fd)
+            finally:
+                os.umask(mask)
         try:
             _check_runtime_path(path, fd)
             listener.listen()
@@ -191,12 +233,12 @@ def listen(environ: Mapping[str, str]) -> Generator[socket.socket]:
                     os.unlink(_SOCKET, dir_fd=fd)
 
 
-def serve(listener: socket.socket, evaluate: Callable[[bytes], bytes], stopped: Callable[[], bool]) -> None:
-    while not stopped():
-        try:
-            peer, _ = listener.accept()
-        except TimeoutError:
-            continue
+def _handle_peer(
+    peer: socket.socket,
+    evaluate: Callable[[bytes], bytes],
+    gates: threading.BoundedSemaphore,
+) -> None:
+    try:
         with peer, suppress(OSError, ValueError):
             _authenticate(peer)
             raw = _receive(peer, monotonic() + _READ_SECONDS)
@@ -205,6 +247,30 @@ def serve(listener: socket.socket, evaluate: Callable[[bytes], bytes], stopped: 
                 raise ValueError("hookd reply exceeds its size limit")
             peer.settimeout(_READ_SECONDS)
             peer.sendall(reply)
+    finally:
+        gates.release()
+
+
+def serve(listener: socket.socket, evaluate: Callable[[bytes], bytes], stopped: Callable[[], bool]) -> None:
+    gates = threading.BoundedSemaphore(_MAX_SERVE_WORKERS)
+    with ThreadPoolExecutor(max_workers=_MAX_SERVE_WORKERS, thread_name_prefix="skm-hookd") as pool:
+        while not stopped():
+            if not gates.acquire(timeout=0.25):
+                continue
+            try:
+                peer, _ = listener.accept()
+            except TimeoutError:
+                gates.release()
+                continue
+            except BaseException:
+                gates.release()
+                raise
+            try:
+                pool.submit(_handle_peer, peer, evaluate, gates)
+            except BaseException:
+                peer.close()
+                gates.release()
+                raise
 
 
 def exchange(environ: Mapping[str, str], request: bytes, *, timeout: float) -> bytes:

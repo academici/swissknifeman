@@ -100,15 +100,32 @@ def narrow_network(a: NetworkPolicy, layer: NetworkLayer) -> NetworkPolicy:
 
 
 def _split(pattern: str) -> tuple[str, int | None]:
-    name, sep, port = pattern.lower().rpartition(":")
+    lowered = pattern.lower()
+    if lowered.startswith("["):
+        host, sep, rest = lowered[1:].partition("]")
+        if sep:
+            if not rest:
+                return host, None
+            if rest.startswith(":") and rest[1:].isdigit():
+                return host, int(rest[1:])
+        return lowered, None
+    if lowered.count(":") > 1:
+        return lowered, None
+    name, sep, port = lowered.rpartition(":")
     if sep and port.isdigit():
         return name, int(port)
-    return pattern.lower(), None
+    return lowered, None
+
+
+def _format_host_port(name: str, port: int | None) -> str:
+    if port is None:
+        return name
+    return f"[{name}]:{port}" if ":" in name else f"{name}:{port}"
 
 
 def host_matches(pattern: str, host: str, port: int | None) -> bool:
     name, wanted = _split(pattern)
-    host = host.lower().rstrip(".")
+    host = host.lower().strip("[]").rstrip(".")
     if wanted is not None and wanted != port:
         return False
     if name.startswith("*."):
@@ -137,7 +154,7 @@ def intersect_patterns(a: str, b: str) -> str | None:
     if name is None:
         return None
     port = port_a if port_a is not None else port_b
-    return name if port is None else f"{name}:{port}"
+    return _format_host_port(name, port)
 
 
 def flatten_hosts(hosts: tuple[frozenset[str], ...]) -> frozenset[str]:
@@ -157,4 +174,4 @@ def pattern_subsumes(outer: str, inner: str) -> bool:
 
 def _normal(pattern: str) -> str:
     name, port = _split(pattern)
-    return name if port is None else f"{name}:{port}"
+    return _format_host_port(name, port)

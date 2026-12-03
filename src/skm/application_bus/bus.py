@@ -133,6 +133,16 @@ class Bus:
         meta: RequestMeta,
         auth_basis: AuthBasis | None = None,
     ) -> object:
+        return self.dispatch_with_meta(cmd, actor=actor, meta=meta, auth_basis=auth_basis)[0]
+
+    def dispatch_with_meta(
+        self,
+        cmd: object,
+        *,
+        actor: Actor,
+        meta: RequestMeta,
+        auth_basis: AuthBasis | None = None,
+    ) -> tuple[object, bool]:
         basis = _resolve_basis(actor, auth_basis)
         meta = bind_meta(meta)  # translate_errors: correlation bound before processing
         started = time.monotonic()
@@ -148,7 +158,7 @@ class Bus:
                 spec = self._registry.command(type(cmd))  # validate_dto: MODULE_DISABLED / unknown
                 name = spec.name
                 _log.info("bus.command.started", command=name)
-                result = self._command(spec, cmd, basis, meta)
+                result, replayed = self._command(spec, cmd, basis, meta)
             except SkmError as err:
                 _log.info("bus.command.failed", command=name, code=err.code.value, duration_ms=_ms(started))
                 raise
@@ -158,9 +168,11 @@ class Bus:
                     ErrorCode.INTERNAL_ERROR, "unexpected error", details={"request_id": meta.request_id}
                 ) from exc
             _log.info("bus.command.completed", command=name, duration_ms=_ms(started))
-            return result
+            return result, replayed
 
-    def _command(self, spec: AnyCommandSpec, cmd: object, basis: AuthBasis, meta: RequestMeta) -> object:
+    def _command(
+        self, spec: AnyCommandSpec, cmd: object, basis: AuthBasis, meta: RequestMeta
+    ) -> tuple[object, bool]:
         actor = basis.actor
         self._require_valid_dto(spec.dto.SCHEMA_URN, cmd)  # validate_dto: SCHEMA_INVALID
         key = idempotency_key(spec, meta)  # validate_dto: REQUIRED / FORBIDDEN, before BEGIN
@@ -171,7 +183,7 @@ class Bus:
         if not kind_allowed(spec, basis):  # refused before BEGIN: no UoW is open
             self._record_denied(actor, spec.name, _kind_denial(spec.permission, scope), meta)
 
-        def attempt() -> object:
+        def attempt() -> tuple[object, bool]:
             return self._dispatch_once(spec, cmd, basis, meta, key, digest_value)
 
         try:
@@ -180,7 +192,9 @@ class Bus:
             except Conflict as err:
                 if key is None or err.code is ErrorCode.SERIALIZATION_FAILURE:
                     raise
-                return self._replay_receipt(spec, cmd, basis, meta, key, digest_value, err)  # receipt race
+                return self._replay_receipt(
+                    spec, cmd, basis, meta, key, digest_value, err
+                ), True  # receipt race
         except _Denied as denied:  # the command UoW is already closed
             self._record_denied(actor, spec.name, denied, meta)
 
@@ -192,7 +206,7 @@ class Bus:
         meta: RequestMeta,
         key: str | None,
         digest_value: str,
-    ) -> object:
+    ) -> tuple[object, bool]:
         actor = basis.actor
         with self._uow_factory(meta, readonly=False, isolation=spec.isolation) as uow:  # uow.begin
             chain, resolved = self._chain_of(uow, spec, cmd)
@@ -234,7 +248,7 @@ class Bus:
                             _raise_if_denial(uow, err, spec.permission, chain)
                             raise
                     uow.rollback()
-                    return from_receipt(spec, receipt, digest_value)
+                    return from_receipt(spec, receipt, digest_value), True
             if meta.idempotency_deadline is not None and self._clock.now() >= meta.idempotency_deadline:
                 raise PreconditionFailed(
                     ErrorCode.INVALID_TRANSITION,
@@ -287,7 +301,7 @@ class Bus:
                     )
                 )
             uow.commit()  # commit: state + events + outbox + receipt + audit together
-            return result
+            return result, False
 
     def _replay_receipt(
         self,
@@ -340,7 +354,7 @@ class Bus:
             raise original
         return from_receipt(spec, receipt, digest_value)
 
-    def _with_retry(self, attempt: Callable[[], object]) -> object:
+    def _with_retry[T](self, attempt: Callable[[], T]) -> T:
         """40001/40P01: rollback and a new UoW from uow.begin, scope/authz/config included."""
         for n in range(1, self._retry.max_attempts + 1):
             try:

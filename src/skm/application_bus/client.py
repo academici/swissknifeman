@@ -227,6 +227,13 @@ class EmbeddedClient:
             command, actor=self._actor, meta=self._meta(idempotency_key), auth_basis=self._auth_basis
         )
 
+    def dispatch_with_meta(
+        self, command: object, *, idempotency_key: str | None = None
+    ) -> tuple[object, bool]:
+        return self._bus.dispatch_with_meta(
+            command, actor=self._actor, meta=self._meta(idempotency_key), auth_basis=self._auth_basis
+        )
+
     def safe_retry_deadline(self) -> datetime:
         return self._bus.safe_retry_deadline()
 

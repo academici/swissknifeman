@@ -206,9 +206,12 @@ class RouterGeneration:
         if route.slot.transport == "cli_subprocess":
             return False
         limit = body.get("max_output_tokens", body.get("max_completion_tokens", body.get("max_tokens")))
-        if type(limit) is not int or limit < 1:
+        if limit is None:
+            limit = 16_384
+        elif type(limit) is not int or limit < 1:
             return False
-        return self.scheduler.permits_floor(route, self.floor_pricing, body_length, limit)
+        estimated_input_tokens = max(1, (body_length + 2) // 3)
+        return self.scheduler.permits_floor(route, self.floor_pricing, estimated_input_tokens, limit)
 
 
 def _remotes(
@@ -239,7 +242,9 @@ def _remotes(
             raise ValueError("provider_routing requires an OpenRouter slot")
         bridge_url = None
         if private.proxy is not None:
-            proxy = LocalProxyBridge(private.proxy, allowed_hosts=frozenset({parts.hostname}))
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+            host_entry = f"[{parts.hostname}]:{port}" if ":" in parts.hostname else f"{parts.hostname}:{port}"
+            proxy = LocalProxyBridge(private.proxy, allowed_hosts=frozenset({host_entry}))
             bridge_url = resources.enter_context(proxy).url
         key = _secret(str(private.api_key_ref), resolvers).reveal() if private.api_key_ref else None
         remotes[slot.slot_id] = RouterUpstream(

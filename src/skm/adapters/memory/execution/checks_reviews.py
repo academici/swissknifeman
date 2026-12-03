@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
@@ -146,7 +147,10 @@ class MemoryCheckRepository:
         ]
         if not matches:
             return None
-        best = max(matches, key=lambda c: (c.finished_at or c.started_at, str(c.id)))
+        best = max(
+            matches,
+            key=lambda c: (c.finished_at or c.started_at or datetime.min.replace(tzinfo=UTC), str(c.id)),
+        )
         return clone_value(best)
 
     def add_verdict(self, verdict: ManualVerdict) -> None:

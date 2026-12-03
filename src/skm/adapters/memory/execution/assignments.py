@@ -17,6 +17,7 @@ from skm.modules.execution.domain.assignment import (
     WorkerOffer,
     worker_matches,
 )
+from skm.modules.execution.domain.attempt import TERMINAL_ATTEMPT_STATES
 from skm.modules.execution.domain.environment import (
     EnvironmentKind,
     EnvironmentState,
@@ -29,6 +30,7 @@ from skm.modules.execution.domain.stored_payloads import (
     already_exists,
     field_owned,
     invalid_ref,
+    invalid_transition,
     not_found,
     schema_invalid,
     version_conflict,
@@ -376,6 +378,10 @@ class MemoryOutputRepository:
         att = self._state.attempts.get(output.attempt_id)
         if att is None or att.run_id != output.run_id or att.task_id != output.task_id:
             raise invalid_ref("fk_attempt_outputs__attempts", attempt_id=str(output.attempt_id))
+        if att.state in TERMINAL_ATTEMPT_STATES:
+            raise invalid_transition(
+                "terminal attempt cannot seal outputs", attempt_id=str(output.attempt_id)
+            )
         if output.produced_by_step_id is not None:
             stp = self._state.steps.get(output.produced_by_step_id)
             if stp is None or stp.attempt_id != output.attempt_id:

@@ -380,16 +380,22 @@ class PostgresEvidenceBindingRepository:
                     if ar is None:
                         raise invalid_ref("fk_attempt_file_bindings__attempts", attempt_id=str(owner_id))
                     ws_id = as_uuid(ar["workspace_id"])
-                    for fvid in file_version_ids:
-                        cur.execute(_INSERT_ATTEMPT_BINDING, (owner_id, ws_id, fvid, role.value, step_id))
+                    if file_version_ids:
+                        cur.executemany(
+                            _INSERT_ATTEMPT_BINDING,
+                            [(owner_id, ws_id, fvid, role.value, step_id) for fvid in file_version_ids],
+                        )
                 elif owner_kind == "output":
                     cur.execute(_OUTPUT_ATTEMPT_WS, (owner_id,))
                     outr = cur.fetchone()
                     if outr is None:
                         raise invalid_ref("fk_output_file_bindings__attempt_outputs", output_id=str(owner_id))
                     att_id, ws_id = as_uuid(outr["attempt_id"]), as_uuid(outr["workspace_id"])
-                    for fvid in file_version_ids:
-                        cur.execute(_INSERT_OUTPUT_BINDING, (owner_id, att_id, ws_id, fvid, role.value))
+                    if file_version_ids:
+                        cur.executemany(
+                            _INSERT_OUTPUT_BINDING,
+                            [(owner_id, att_id, ws_id, fvid, role.value) for fvid in file_version_ids],
+                        )
                 elif owner_kind == "check_execution":
                     cur.execute(_CHECK_WS, (owner_id,))
                     cr = cur.fetchone()
@@ -399,16 +405,22 @@ class PostgresEvidenceBindingRepository:
                             check_execution_id=str(owner_id),
                         )
                     ws_id = as_uuid(cr["workspace_id"])
-                    for fvid in file_version_ids:
-                        cur.execute(_INSERT_CHECK_BINDING, (owner_id, ws_id, fvid, role.value))
+                    if file_version_ids:
+                        cur.executemany(
+                            _INSERT_CHECK_BINDING,
+                            [(owner_id, ws_id, fvid, role.value) for fvid in file_version_ids],
+                        )
                 elif owner_kind == "review":
                     cur.execute(_REVIEW_WS, (owner_id,))
                     rr = cur.fetchone()
                     if rr is None:
                         raise invalid_ref("fk_review_evidence_bindings__reviews", review_id=str(owner_id))
                     ws_id = as_uuid(rr["workspace_id"])
-                    for fvid in file_version_ids:
-                        cur.execute(_INSERT_REVIEW_BINDING, (owner_id, ws_id, fvid, role.value))
+                    if file_version_ids:
+                        cur.executemany(
+                            _INSERT_REVIEW_BINDING,
+                            [(owner_id, ws_id, fvid, role.value) for fvid in file_version_ids],
+                        )
                 else:
                     raise already_exists("unreachable")
 

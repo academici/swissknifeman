@@ -385,8 +385,10 @@ class PostgresContextRepository:
                         None,
                     ),
                 )
-                for b in manifest.blocks:
-                    cur.execute(_SQL_INSERT_BLOCK, _block_params(manifest.id, b))
+                if manifest.blocks:
+                    cur.executemany(
+                        _SQL_INSERT_BLOCK, [_block_params(manifest.id, b) for b in manifest.blocks]
+                    )
 
         _run(_insert)
 
@@ -486,20 +488,21 @@ class PostgresContextRepository:
 
         def _apply() -> None:
             with self._conn.cursor() as cur:
-                for b in draft_updates:
-                    if not b.block_ref.startswith("x:"):
-                        cur.execute(
-                            _SQL_UPDATE_DRAFT_BLOCK,
-                            (b.position, b.included, b.reason, b.detail, normalized.id, b.ordinal),
+                draft_params = [
+                    (b.position, b.included, b.reason, b.detail, normalized.id, b.ordinal)
+                    for b in draft_updates
+                    if not b.block_ref.startswith("x:")
+                ]
+                if draft_params:
+                    cur.executemany(_SQL_UPDATE_DRAFT_BLOCK, draft_params)
+                    if cur.rowcount != len(draft_params):
+                        raise PreconditionFailed(
+                            ErrorCode.INVALID_TRANSITION,
+                            "draft block was already decided or missing",
+                            details={"manifest_id": str(normalized.id)},
                         )
-                        if cur.rowcount != 1:
-                            raise PreconditionFailed(
-                                ErrorCode.INVALID_TRANSITION,
-                                "draft block was already decided or missing",
-                                details={"manifest_id": str(normalized.id), "ordinal": b.ordinal},
-                            )
-                for hr in host_rows:
-                    cur.execute(_SQL_INSERT_BLOCK, _block_params(normalized.id, hr))
+                if host_rows:
+                    cur.executemany(_SQL_INSERT_BLOCK, [_block_params(normalized.id, hr) for hr in host_rows])
                 fin_diags: list[JsonValue] = [dict(d) for d in normalized.diagnostics]
                 cur.execute(
                     _SQL_FINALIZE_MANIFEST,
@@ -549,8 +552,10 @@ class PostgresTextStore:
 
         def _insert() -> None:
             with self._conn.cursor() as cur:
-                for digest, size_bytes, content in rows:
-                    cur.execute(_SQL_INSERT_TEXT, (digest, content, size_bytes))
+                cur.executemany(
+                    _SQL_INSERT_TEXT,
+                    [(digest, content, size_bytes) for digest, size_bytes, content in rows],
+                )
 
         _run(_insert)
 

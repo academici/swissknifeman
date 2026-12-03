@@ -18,8 +18,9 @@ from skm.kernel.pagination import Cursor, Page
 
 __all__ = ["CLAIM_TTL", "MemoryOutboxStore"]
 
-CLAIM_TTL: Final = timedelta(seconds=60)
+CLAIM_TTL: Final = timedelta(seconds=300)
 _DELIVERABLE: Final = (OutboxState.PENDING, OutboxState.FAILED)
+_ERROR_LIMIT: Final = 2000
 
 
 def _free(row: OutboxRecord, now: datetime, visibility: timedelta = CLAIM_TTL) -> bool:
@@ -116,11 +117,14 @@ class MemoryOutboxStore:
     ) -> tuple[OutboxItem, ...]:
         self._core.require_writable()
         visibility = CLAIM_TTL if visibility_timeout is None else visibility_timeout
-        due = [
-            row
-            for row in self._core.outbox.values()
-            if row.destination == destination and _due(row, now, visibility)
-        ]
+        due = sorted(
+            (
+                row
+                for row in self._core.outbox.values()
+                if row.destination == destination and _due(row, now, visibility)
+            ),
+            key=lambda row: (row.available_at, row.id),
+        )
         claimed: list[OutboxItem] = []
         for row in due[: max(limit, 0)]:
             row.claimed_by = relay_id
@@ -155,7 +159,7 @@ class MemoryOutboxStore:
             return False
         row.state = OutboxState.DEAD if dead else OutboxState.FAILED
         row.available_at = next_at
-        row.last_error = error
+        row.last_error = error[:_ERROR_LIMIT]
         self._release(row)
         return True
 
@@ -168,15 +172,18 @@ class MemoryOutboxStore:
         limit: int,
     ) -> tuple[OutboxItem, ...]:
         self._core.require_writable()
-        due = [
-            row
-            for row in self._core.outbox.values()
-            if row.state is OutboxState.DEAD
-            and row.dead_notified_at is None
-            and _prefix(row.destination) in prefixes
-            and row.available_at <= now
-            and _free(row, now)
-        ]
+        due = sorted(
+            (
+                row
+                for row in self._core.outbox.values()
+                if row.state is OutboxState.DEAD
+                and row.dead_notified_at is None
+                and _prefix(row.destination) in prefixes
+                and row.available_at <= now
+                and _free(row, now)
+            ),
+            key=lambda row: (row.available_at, row.id),
+        )
         claimed: list[OutboxItem] = []
         for row in due[: max(limit, 0)]:
             row.claimed_by = relay_id
@@ -229,7 +236,7 @@ class MemoryOutboxStore:
         if row is None:
             return False
         row.available_at = next_at
-        row.last_error = error
+        row.last_error = error[:_ERROR_LIMIT]
         self._release(row)
         return True
 

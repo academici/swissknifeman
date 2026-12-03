@@ -17,6 +17,7 @@ import base64
 import binascii
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, cast
@@ -111,7 +112,7 @@ def _decode_cursor(cursor: str | None, size: int) -> tuple[str, ...] | None:
 
 def _page[T](rows: list[T], limit: int, cursor_of: Callable[[T], Sequence[str]]) -> Page[T]:
     limit = validate_page_limit(limit)
-    items = rows[:limit]
+    items = [deepcopy(item) for item in rows[:limit]]
     following = _encode_cursor(cursor_of(items[-1])) if len(rows) > limit else None
     return Page(items=tuple(items), next=following)
 
@@ -142,7 +143,7 @@ class MemoryConfigEntryRepository:
     def get(self, entry_id: ConfigEntryId) -> ConfigEntry:
         for entry in self._all():
             if entry.id == entry_id:
-                return entry
+                return deepcopy(entry)
         raise NotFound(
             ErrorCode.NOT_FOUND,
             "config entry not found",
@@ -151,11 +152,12 @@ class MemoryConfigEntryRepository:
 
     # ``for_update`` needs no lock here: one unit of work at a time makes every read exclusive.
     def find(self, scope_id: UUID, key: str, *, for_update: bool = False) -> ConfigEntry | None:  # noqa: ARG002
-        return self._scope(scope_id).get(key)
+        found = self._scope(scope_id).get(key)
+        return None if found is None else deepcopy(found)
 
     def entries_of_scope(self, scope_id: UUID, *, for_update: bool = False) -> Mapping[str, ConfigEntry]:  # noqa: ARG002
         entries = self._scope(scope_id)
-        return {key: entries[key] for key in sorted(entries)}
+        return {key: deepcopy(entries[key]) for key in sorted(entries)}
 
     def entries_for(self, scope_ids: Sequence[UUID]) -> Mapping[UUID, Mapping[str, ConfigEntry]]:
         found: dict[UUID, Mapping[str, ConfigEntry]] = {}
@@ -167,8 +169,9 @@ class MemoryConfigEntryRepository:
 
     # ------------------------------------------------------------------ writes
     def _write(self, entry: ConfigEntry) -> None:
-        write_config_entry(self._state, entry.scope.id, _stored(entry))
-        self._tables.entries.setdefault(entry.scope.id, {})[entry.key] = entry
+        stored = deepcopy(entry)
+        write_config_entry(self._state, stored.scope.id, _stored(stored))
+        self._tables.entries.setdefault(stored.scope.id, {})[stored.key] = stored
 
     def add(self, entry: ConfigEntry) -> None:
         if self.find(entry.scope.id, entry.key) is not None:
@@ -263,7 +266,7 @@ class MemoryConfigHistoryRepository:
                 "a history record with this id exists",
                 details={"kind": "config_history", "ref": str(record.id)},
             )
-        self._tables.history.append(record)
+        self._tables.history.append(deepcopy(record))
 
     def list(
         self,

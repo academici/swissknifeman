@@ -160,13 +160,16 @@ class PostgresIntegrationSlotRepository:
     def current(
         self, repository_id: RepositoryId, branch: str, *, for_update: bool = False
     ) -> IntegrationSlot | None:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            if for_update:
-                cur.execute(_LOCK_SLOT_BY_TARGET, (repository_id, branch))
-            else:
-                cur.execute(_SELECT_SLOT_BY_TARGET, (repository_id, branch))
-            row = cur.fetchone()
-            return None if row is None else slot_from_row(row)
+        def _op() -> IntegrationSlot | None:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                if for_update:
+                    cur.execute(_LOCK_SLOT_BY_TARGET, (repository_id, branch))
+                else:
+                    cur.execute(_SELECT_SLOT_BY_TARGET, (repository_id, branch))
+                row = cur.fetchone()
+                return None if row is None else slot_from_row(row)
+
+        return run(_op)
 
     def acquire(
         self,

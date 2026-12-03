@@ -32,8 +32,13 @@ class MemoryPairingRepository:
 
     def consume(self, pairing_id: UUID, result: PairingResult, now: datetime) -> None:
         self._state.core.require_writable()
-        pairing = self._pairings[pairing_id]
-        if pairing.result is not None or pairing.revoked_at is not None or pairing.expires_at <= now:
+        pairing = self._pairings.get(pairing_id)
+        if (
+            pairing is None
+            or pairing.result is not None
+            or pairing.revoked_at is not None
+            or pairing.expires_at <= now
+        ):
             raise PreconditionFailed(ErrorCode.INVALID_TRANSITION, "pairing credential is unavailable")
         self._pairings[pairing_id] = replace(pairing, result=result)
 

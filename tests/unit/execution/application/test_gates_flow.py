@@ -184,8 +184,17 @@ def test_t29_rereview_keeps_history_and_does_not_charge_attempts(side: Any, monk
         state, _ = load_state(uow, task.id)
         assert state.gate["followups"] == [str(child.id)]
         # Integration/acceptance of the independent child is the prerequisite event for T29.
-        ca = seed_attempt(side, uow, run.id, child.id, state=AttemptState.COMPLETED)
+        ca = seed_attempt(side, uow, run.id, child.id, state=AttemptState.RUNNING)
         co = seed_output(side, uow, ca)
+        ca = replace(
+            ca,
+            state=AttemptState.COMPLETED,
+            continuation=None,
+            current_output_id=co.id,
+            finished_at=side.clock.now(),
+            end_reason=AttemptEndReason.ACCEPTED,
+        )
+        uow.repo(AttemptRepository).save(ca, expected_version=uow.repo(AttemptRepository).version(ca.id))
         ce = integration_effect(
             replace(child, status=TaskStatus.ACCEPTED, accepted_attempt_id=ca.id),
             co,

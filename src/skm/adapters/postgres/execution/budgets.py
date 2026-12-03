@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = ["PostgresBudgetRepository"]
 
-_RUN_WS: Final = "SELECT workspace_id FROM skm_execution.runs WHERE id = %s"
+_RUNS_WS: Final = "SELECT id, workspace_id FROM skm_execution.runs WHERE id = ANY(%s::uuid[])"
 _INSERT_ACCOUNT: Final = """
 INSERT INTO skm_execution.budget_accounts (
     id, run_id, workspace_id, scope, task_id, dimension, limit_value, spent, reserved, row_version
@@ -118,20 +118,17 @@ class PostgresBudgetRepository:
             return
 
         def _op() -> None:
-            ws_cache: dict[UUID, UUID] = {}
+            run_ids = list(dict.fromkeys(UUID(str(acct.run_id)) for acct in accounts))
             with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(_RUNS_WS, (run_ids,))
+                ws_cache = {as_uuid(rw["id"]): as_uuid(rw["workspace_id"]) for rw in cur.fetchall()}
+                rows: list[tuple[Any, ...]] = []
                 for acct in accounts:
                     rid = UUID(str(acct.run_id))
                     ws_id = ws_cache.get(rid)
                     if ws_id is None:
-                        cur.execute(_RUN_WS, (rid,))
-                        rw = cur.fetchone()
-                        if rw is None:
-                            raise invalid_ref("fk_budget_accounts__runs", run_id=str(acct.run_id))
-                        ws_id = as_uuid(rw["workspace_id"])
-                        ws_cache[rid] = ws_id
-                    cur.execute(
-                        _INSERT_ACCOUNT,
+                        raise invalid_ref("fk_budget_accounts__runs", run_id=str(acct.run_id))
+                    rows.append(
                         (
                             acct.id,
                             acct.run_id,
@@ -143,8 +140,9 @@ class PostgresBudgetRepository:
                             acct.spent,
                             acct.reserved,
                             max(acct.row_version, 1),
-                        ),
+                        )
                     )
+                cur.executemany(_INSERT_ACCOUNT, rows)
 
         run(_op)
 

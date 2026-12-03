@@ -209,7 +209,7 @@ def test_the_spec_max_attempts_narrows_the_dead_threshold(backend: MemoryTestBac
 def test_a_taken_over_claim_commits_nothing(backend: MemoryTestBackend) -> None:
     echo(backend)
     stale = claim(backend, "relay-1")
-    backend.clock.advance(timedelta(seconds=61))
+    backend.clock.advance(timedelta(seconds=301))
     claim(backend, "relay-2")
     calls: list[object] = []
     assert run(backend, stale, lambda *args: calls.append(args)) is DeliveryOutcome.STALE

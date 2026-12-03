@@ -69,14 +69,17 @@ _STAGE_OWNED: Final = (
 
 class PostgresAttemptRepository:
     def version(self, attempt_id: AttemptId) -> int:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT row_version FROM skm_execution.attempts WHERE id = %s FOR UPDATE", (attempt_id,)
-            )
-            row = cur.fetchone()
-        if row is None:
-            raise not_found("attempt", attempt_id)
-        return int(row[0])
+        def _q() -> int:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "SELECT row_version FROM skm_execution.attempts WHERE id = %s FOR UPDATE", (attempt_id,)
+                )
+                row = cur.fetchone()
+            if row is None:
+                raise not_found("attempt", attempt_id)
+            return int(row[0])
+
+        return run(_q)
 
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn
@@ -282,10 +285,13 @@ class PostgresStageRepository:
         return True
 
     def reap_confirmed(self, stage_id: StageRecordId) -> bool:
-        with self._conn.cursor() as cur:
-            cur.execute(_REAP_CONFIRMED, (stage_id,))
-            row = cur.fetchone()
-            return bool(row and row[0])
+        def _q() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute(_REAP_CONFIRMED, (stage_id,))
+                row = cur.fetchone()
+                return bool(row and row[0])
+
+        return run(_q)
 
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn

@@ -12,6 +12,7 @@ import base64
 import binascii
 import json
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from typing import cast
@@ -91,7 +92,7 @@ class MemoryToolIntentRepository(_Tables):
                 "tool intent not found",
                 details={"kind": "tool_intent", "ref": str(intent_id)},
             )
-        return found
+        return deepcopy(found)
 
     def get_for_update(self, intent_id: ToolIntentId) -> ToolIntent:
         # a memory unit of work is isolated by its copy of the state: nothing to lock
@@ -119,7 +120,7 @@ class MemoryToolIntentRepository(_Tables):
             raise Conflict(
                 ErrorCode.ALREADY_EXISTS, "tool intent already exists", details={"kind": "tool_intent"}
             )
-        tables.intents[intent.id] = intent
+        tables.intents[intent.id] = deepcopy(intent)
 
     def save(self, intent: ToolIntent, *, expected_version: int) -> None:
         tables = self._writable()
@@ -133,10 +134,11 @@ class MemoryToolIntentRepository(_Tables):
         changed = [name for name in _KEPT if getattr(current, name) != getattr(intent, name)]
         if changed:
             raise ValueError(f"a stored tool intent keeps its {', '.join(changed)}")
-        tables.intents[intent.id] = intent
+        tables.intents[intent.id] = deepcopy(intent)
 
     def find_active(self, scope_id: ScopeId, kind: EffectKind, args_digest: str) -> ToolIntent | None:
-        return self._open(scope_id, kind, args_digest)
+        found = self._open(scope_id, kind, args_digest)
+        return None if found is None else deepcopy(found)
 
     def list(
         self,
@@ -161,7 +163,7 @@ class MemoryToolIntentRepository(_Tables):
         if after is not None:
             start = _decode(after)
             rows = [item for item in rows if (item.created_at.isoformat(), str(item.id)) > start]
-        items = rows[:limit]
+        items = [deepcopy(item) for item in rows[:limit]]
         following = _encode(items[-1].created_at, items[-1].id) if len(rows) > limit else None
         return Page(items=tuple(items), next=following)
 
@@ -178,7 +180,7 @@ class MemoryToolIntentRepository(_Tables):
             or (item.state is IntentState.APPROVED and item.id not in usable)
         ]
         due.sort(key=lambda item: (item.expires_at, str(item.id)))
-        return tuple(due[:limit])
+        return tuple(deepcopy(item) for item in due[:limit])
 
 
 class MemoryApprovalRepository(_Tables):

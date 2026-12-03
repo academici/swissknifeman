@@ -295,6 +295,7 @@ class InMemoryUnitOfWork:
         except BaseException:
             self._discard()
             raise
+        working.core.config_pending = False
         self._backend.committed = working
         self._working = None
         self._repos.clear()

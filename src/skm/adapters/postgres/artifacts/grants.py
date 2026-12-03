@@ -24,14 +24,21 @@ _GRANT_COLS: Final = (
 _GRANT_CLAIM_LOCK: Final = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
 
 _GRANT_ACTIVE_CLASH: Final = (
-    "SELECT 1 FROM skm_artifacts.access_grants WHERE principal_id = %s AND file_version_id = %s "
-    "AND reason = %s AND ref = %s AND revoked_at IS NULL AND expires_at > %s LIMIT 1"
+    "SELECT c.file_version_id FROM unnest("
+    "%s::uuid[], %s::uuid[], %s::text[], %s::text[], %s::timestamptz[]"
+    ") AS c(principal_id, file_version_id, reason, ref, created_at) "
+    "JOIN skm_artifacts.access_grants g "
+    "ON g.principal_id = c.principal_id AND g.file_version_id = c.file_version_id "
+    "AND g.reason = c.reason AND g.ref = c.ref AND g.revoked_at IS NULL AND g.expires_at > c.created_at "
+    "LIMIT 1"
 )
+
+_GRANT_EXISTING_IDS: Final = "SELECT id FROM skm_artifacts.access_grants WHERE id = ANY(%s::uuid[]) LIMIT 1"
 
 _GRANT_INSERT: Final = (
     "INSERT INTO skm_artifacts.access_grants (id, workspace_id, principal_id, file_version_id, reason, ref, "
     "expires_at, created_at, revoked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-    "ON CONFLICT (id) DO NOTHING RETURNING id"
+    "ON CONFLICT (id) DO NOTHING"
 )
 
 _GRANT_ACTIVE_FOR: Final = (
@@ -92,22 +99,49 @@ class PostgresAccessGrantRepository:
         )
 
         def write() -> None:
-            for key in lock_keys:
-                mapping.run(lambda key=key: self._conn.execute(_GRANT_CLAIM_LOCK, (key,)))
-            for g in grants:
-                r_val = GrantReason(g.reason).value
-                if g.revoked_at is None:
-                    clash_args = (g.principal_id, g.file_version_id, r_val, g.ref, g.created_at)
-                    if mapping.run(
-                        lambda a=clash_args: self._conn.execute(_GRANT_ACTIVE_CLASH, a).fetchone()
-                    ):
-                        raise mapping.exists("access_grant", file_version_id=str(g.file_version_id))
-                ins_args = (
-                    g.id, g.workspace_id, g.principal_id, g.file_version_id, r_val, g.ref,
-                    g.expires_at, g.created_at, g.revoked_at,
-                )  # fmt: skip
-                if mapping.run(lambda a=ins_args: self._conn.execute(_GRANT_INSERT, a).fetchone()) is None:
-                    raise mapping.exists("access_grant", file_version_id=str(g.file_version_id))
+            def _write_batch() -> None:
+                with self._conn.cursor() as cur:
+                    if lock_keys:
+                        cur.executemany(_GRANT_CLAIM_LOCK, [(key,) for key in lock_keys])
+                    active = [g for g in grants if g.revoked_at is None]
+                    if active:
+                        clash = cur.execute(
+                            _GRANT_ACTIVE_CLASH,
+                            (
+                                [g.principal_id for g in active],
+                                [g.file_version_id for g in active],
+                                [GrantReason(g.reason).value for g in active],
+                                [g.ref for g in active],
+                                [g.created_at for g in active],
+                            ),
+                        ).fetchone()
+                        if clash is not None:
+                            raise mapping.exists("access_grant", file_version_id=str(clash[0]))
+                    by_id = {g.id: g for g in grants}
+                    existing = cur.execute(_GRANT_EXISTING_IDS, (list(by_id),)).fetchone()
+                    if existing is not None:
+                        g_hit = by_id.get(existing[0])
+                        fv = str(g_hit.file_version_id) if g_hit is not None else str(existing[0])
+                        raise mapping.exists("access_grant", file_version_id=fv)
+                    ins_rows = [
+                        (
+                            g.id,
+                            g.workspace_id,
+                            g.principal_id,
+                            g.file_version_id,
+                            GrantReason(g.reason).value,
+                            g.ref,
+                            g.expires_at,
+                            g.created_at,
+                            g.revoked_at,
+                        )
+                        for g in grants
+                    ]
+                    cur.executemany(_GRANT_INSERT, ins_rows)
+                    if cur.rowcount != len(ins_rows):
+                        raise mapping.exists("access_grant")
+
+            mapping.run(_write_batch)
 
         mapping.in_savepoint(self._conn, write)
 

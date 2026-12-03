@@ -86,54 +86,71 @@ SELECT started_at, finished_at FROM skm_execution.attempt_stages
 class PostgresRunRepository:
     def lock_revision_start(self, revision_id: RevisionId, *, audit: bool = False) -> None:
         # Plan starts can share the key. An audit holds it exclusively through publication.
-        with self._conn.cursor() as cur:
-            if audit:
-                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1103))", (str(revision_id),))
-            else:
-                cur.execute(
-                    "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1103))", (str(revision_id),)
-                )
+        def _op() -> None:
+            with self._conn.cursor() as cur:
+                if audit:
+                    cur.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 1103))", (str(revision_id),)
+                    )
+                else:
+                    cur.execute(
+                        "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1103))", (str(revision_id),)
+                    )
+
+        run_op(_op)
 
     def has_active_readiness_audit(self, revision_id: RevisionId) -> bool:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                """SELECT 1 FROM skm_execution.runs
-                   WHERE revision_id = %s AND kind = 'readiness_audit'
-                   AND status NOT IN ('succeeded', 'failed', 'cancelled') LIMIT 1""",
-                (revision_id,),
-            )
-            return cur.fetchone() is not None
+        def _op() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """SELECT 1 FROM skm_execution.runs
+                       WHERE revision_id = %s AND kind = 'readiness_audit'
+                       AND status NOT IN ('succeeded', 'failed', 'cancelled') LIMIT 1""",
+                    (revision_id,),
+                )
+                return cur.fetchone() is not None
+
+        return run_op(_op)
 
     def now(self) -> datetime:
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT clock_timestamp()")
-            row = cur.fetchone()
-            if row is None:
-                raise RuntimeError("database clock unavailable")
-            return row[0]
+        def _op() -> datetime:
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT clock_timestamp()")
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError("database clock unavailable")
+                return row[0]
+
+        return run_op(_op)
 
     def lock_active(self, run_ids: Sequence[RunId]) -> tuple[Run, ...]:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """SELECT * FROM skm_execution.runs WHERE id = ANY(%s)
-                AND status NOT IN ('succeeded', 'failed', 'cancelled')
-                ORDER BY id FOR UPDATE SKIP LOCKED""",
-                (list(run_ids),),
-            )
-            return tuple(run_from_row(row) for row in cur.fetchall())
+        def _op() -> tuple[Run, ...]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """SELECT * FROM skm_execution.runs WHERE id = ANY(%s)
+                    AND status NOT IN ('succeeded', 'failed', 'cancelled')
+                    ORDER BY id FOR UPDATE SKIP LOCKED""",
+                    (list(run_ids),),
+                )
+                return tuple(run_from_row(row) for row in cur.fetchall())
+
+        return run_op(_op)
 
     def project_has_slot(self, project_id: ProjectId, maximum: int) -> bool:
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 706))", (str(project_id),))
-            locked = cur.fetchone()
-            if locked is None or not locked[0]:
-                return False
-            cur.execute(
-                "SELECT count(*) FROM skm_execution.runs WHERE project_id=%s AND status='running'",
-                (project_id,),
-            )
-            row = cur.fetchone()
-            return row is not None and row[0] < maximum
+        def _op() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 706))", (str(project_id),))
+                locked = cur.fetchone()
+                if locked is None or not locked[0]:
+                    return False
+                cur.execute(
+                    "SELECT count(*) FROM skm_execution.runs WHERE project_id=%s AND status='running'",
+                    (project_id,),
+                )
+                row = cur.fetchone()
+                return row is not None and row[0] < maximum
+
+        return run_op(_op)
 
     def active_seconds(
         self,
@@ -144,18 +161,22 @@ class PostgresRunRepository:
         attempt_id: AttemptId | None = None,
         stage_id: StageRecordId | None = None,
     ) -> float:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                _STAGE_INTERVALS,
-                (run_id, run_id, task_id, task_id, attempt_id, attempt_id, stage_id, stage_id),
-            )
-            intervals = tuple((row[0], row[1]) for row in cur.fetchall())
-            cur.execute(
-                """SELECT event_type, recorded_at FROM skm_core.domain_events
-                WHERE stream_kind='run' AND stream_id=%s ORDER BY stream_seq""",
-                (run_id,),
-            )
-            transitions = tuple((row[0].split(":")[-2], row[1]) for row in cur.fetchall())
+        def _op() -> tuple[tuple[tuple[datetime, datetime | None], ...], tuple[tuple[str, datetime], ...]]:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    _STAGE_INTERVALS,
+                    (run_id, run_id, task_id, task_id, attempt_id, attempt_id, stage_id, stage_id),
+                )
+                intervals = tuple((row[0], row[1]) for row in cur.fetchall())
+                cur.execute(
+                    """SELECT event_type, recorded_at FROM skm_core.domain_events
+                    WHERE stream_kind='run' AND stream_id=%s ORDER BY stream_seq""",
+                    (run_id,),
+                )
+                transitions = tuple((row[0].split(":")[-2], row[1]) for row in cur.fetchall())
+            return intervals, transitions
+
+        intervals, transitions = run_op(_op)
         current = self.get(run_id)
         if current.status.value == "paused" and not any(n == "run-paused" for n, _ in transitions):
             transitions += (("run-paused", current.created_at),)

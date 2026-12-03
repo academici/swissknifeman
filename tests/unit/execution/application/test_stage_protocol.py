@@ -174,19 +174,25 @@ def test_context_request_contains_real_answers_rework_candidate_and_history(  # 
     with side.uow() as uow:
         attempts = uow.repo(AttemptRepository)
         current = attempts.get(attempt.id)
-        older = replace(
+        older_running = replace(
             current,
             id=side.new_id(),
             attempt_no=1,
-            state=AttemptState.ABANDONED,
+            state=AttemptState.RUNNING,
             continuation=None,
             environment_id=None,
             current_output_id=None,
+        )
+        attempts.add(older_running)
+        old_output = seed_output(side, uow, older_running)
+        older = replace(
+            older_running,
+            state=AttemptState.ABANDONED,
+            current_output_id=old_output.id,
             finished_at=side.clock.now(),
             end_reason="RETRY_NEW_ATTEMPT",
         )
-        attempts.add(older)
-        old_output = seed_output(side, uow, older)
+        attempts.save(older, expected_version=attempts.version(older.id))
         output = seed_output(side, uow, current)
         current = replace(current, current_output_id=output.id)
         attempts.save(current, expected_version=attempts.version(current.id))

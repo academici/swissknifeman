@@ -62,24 +62,30 @@ class _SkipCandidate(Exception):
 
 class PostgresAssignmentRepository:
     def expiry_candidates(self, *, limit: int) -> tuple[tuple[Assignment, Lease], ...]:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """SELECT a.*, l.assignment_id, l.worker_id, l.fencing_token,
-                    l.expires_at, l.last_heartbeat_at, l.process_identity, l.offered_runtimes
-                FROM skm_execution.assignments a JOIN skm_execution.assignment_leases l
-                  ON l.assignment_id=a.id
-                WHERE a.state='leased' AND l.expires_at <= clock_timestamp()
-                ORDER BY l.expires_at, a.id LIMIT %s""",
-                (max(0, limit),),
-            )
-            return tuple((assignment_from_row(row), lease_from_row(row)) for row in cur.fetchall())
+        def _op() -> tuple[tuple[Assignment, Lease], ...]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """SELECT a.*, l.assignment_id, l.worker_id, l.fencing_token,
+                        l.expires_at, l.last_heartbeat_at, l.process_identity, l.offered_runtimes
+                    FROM skm_execution.assignments a JOIN skm_execution.assignment_leases l
+                      ON l.assignment_id=a.id
+                    WHERE a.state='leased' AND l.expires_at <= clock_timestamp()
+                    ORDER BY l.expires_at, a.id LIMIT %s""",
+                    (max(0, limit),),
+                )
+                return tuple((assignment_from_row(row), lease_from_row(row)) for row in cur.fetchall())
+
+        return run(_op)
 
     def for_attempt(self, attempt_id: AttemptId) -> tuple[Assignment, ...]:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM skm_execution.assignments WHERE attempt_id = %s ORDER BY id", (attempt_id,)
-            )
-            return tuple(assignment_from_row(row) for row in cur.fetchall())
+        def _op() -> tuple[Assignment, ...]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT * FROM skm_execution.assignments WHERE attempt_id = %s ORDER BY id", (attempt_id,)
+                )
+                return tuple(assignment_from_row(row) for row in cur.fetchall())
+
+        return run(_op)
 
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn

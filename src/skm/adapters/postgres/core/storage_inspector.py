@@ -51,7 +51,11 @@ SELECT r.id, r.workspace_id, r.content_digest, p.document, p.document_digest
 FROM skm_planning.plan_revisions r
 LEFT JOIN skm_planning.revision_payloads p
   ON (p.workspace_id, p.plan_id, p.revision_id) = (r.workspace_id, r.plan_id, r.id)
+WHERE (%s::uuid IS NULL OR r.id > %s::uuid)
+ORDER BY r.id
+LIMIT %s
 """
+_REVISION_BATCH: int = 200
 _EDGES = """
 SELECT revision_id, dependent_entity_id, prerequisite_entity_id FROM skm_planning.dependency_edges
 ORDER BY revision_id
@@ -304,34 +308,40 @@ class PostgresStorageInspector:
                 yield finding(code, "lesson", lesson, workspace, Reference("candidate", str(candidate)))
 
     def _revisions(self, level: Level) -> Iterator[Finding]:
-        for revision, workspace, expected, document, payload_digest in _rows(
-            lambda: self._conn.execute(_REVISIONS)
-        ):
-            digest = checked_digest(specification_digest, document)
-            if level == "cryptographic":
-                if digest != expected or payload_digest != expected:
-                    yield finding("PAYLOAD_DIGEST_MISMATCH", "revision", revision, workspace)
-                continue
+        after: UUID | None = None
+        while True:
+            batch = _rows(lambda after=after: self._conn.execute(_REVISIONS, (after, after, _REVISION_BATCH)))
+            if not batch:
+                return
+            for revision, workspace, expected, document, payload_digest in batch:
+                after = revision
+                digest = checked_digest(specification_digest, document)
+                if level == "cryptographic":
+                    if digest != expected or payload_digest != expected:
+                        yield finding("PAYLOAD_DIGEST_MISMATCH", "revision", revision, workspace)
+                    continue
 
-            try:
-                typed = load_typed_document(self._conn, RevisionId(revision))
-                spec, _ = from_document(typed)
-            except InternalError as error:
-                # The typed reader uses this diagnostic for corrupt stored rows, including missing pins.
-                if not error.message.startswith("corrupt skm_planning."):
-                    raise
-                yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
-                continue
-            except (NotFound, AttributeError, KeyError, ValueError, TypeError, ValidationFailed):
-                yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
-                continue
-            if digest is None or checked_digest(specification_digest, typed) != digest:
-                yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
-            try:
-                compile_execution_graph(spec, RevisionId(revision))
-            except ValidationFailed as error:
-                if error.code == ErrorCode.DEPENDENCY_CYCLE:
-                    yield finding("DEPENDENCY_CYCLE", "revision", revision, workspace)
+                try:
+                    typed = load_typed_document(self._conn, RevisionId(revision))
+                    spec, _ = from_document(typed)
+                except InternalError as error:
+                    # The typed reader uses this diagnostic for corrupt stored rows, including missing pins.
+                    if not error.message.startswith("corrupt skm_planning."):
+                        raise
+                    yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
+                    continue
+                except (NotFound, AttributeError, KeyError, ValueError, TypeError, ValidationFailed):
+                    yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
+                    continue
+                if digest is None or checked_digest(specification_digest, typed) != digest:
+                    yield finding("TYPED_SPEC_MISMATCH", "revision", revision, workspace)
+                try:
+                    compile_execution_graph(spec, RevisionId(revision))
+                except ValidationFailed as error:
+                    if error.code == ErrorCode.DEPENDENCY_CYCLE:
+                        yield finding("DEPENDENCY_CYCLE", "revision", revision, workspace)
+            if len(batch) < _REVISION_BATCH:
+                return
 
     def _cycles(self) -> Iterator[Finding]:
         edges: dict[UUID, list[tuple[str, str]]] = defaultdict(list)

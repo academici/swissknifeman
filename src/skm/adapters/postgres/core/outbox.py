@@ -133,7 +133,8 @@ SELECT o.id, o.event_id, o.destination, o.state, o.attempts, o.last_error, o.cre
 _LIST: Final = """
 SELECT o.id, o.event_id, o.destination, o.state, o.attempts, o.last_error, o.created_at, o.available_at
   FROM skm_core.outbox o
- WHERE left(o.destination, length(%(prefix)s)) = %(prefix)s
+ WHERE o.destination COLLATE "C" >= %(prefix)s COLLATE "C"
+   AND (%(upper)s::text IS NULL OR o.destination COLLATE "C" < %(upper)s COLLATE "C")
    AND (%(state)s::text IS NULL OR o.state = %(state)s
         OR (%(state)s::text = 'pending' AND o.state = 'failed'))
    AND (%(workspace_id)s::uuid IS NULL OR EXISTS (
@@ -400,8 +401,12 @@ class PostgresOutboxStore:
     ) -> Page[OutboxEntry]:
         if limit <= 0:
             return Page(())
+        upper: str | None = None
+        if destination_prefix and ord(destination_prefix[-1]) < 0x10FFFF:
+            upper = destination_prefix[:-1] + chr(ord(destination_prefix[-1]) + 1)
         params = {
             "prefix": destination_prefix,
+            "upper": upper,
             "state": None if state is None else state.value,
             "workspace_id": workspace_id,
             "after": after,

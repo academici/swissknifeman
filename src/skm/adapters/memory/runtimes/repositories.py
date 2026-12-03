@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -75,7 +76,7 @@ class MemoryHostRuntimeRepository(_Tables):
     """In-memory ``HostRuntimeRepository`` over ``skm_runtimes.host_runtimes``."""
 
     def list_for_host(self, host_id: HostId) -> tuple[RuntimeInstallation, ...]:
-        found = [inst for (hid, _), inst in self._tables.host_runtimes.items() if hid == host_id]
+        found = [deepcopy(inst) for (hid, _), inst in self._tables.host_runtimes.items() if hid == host_id]
         found.sort(key=lambda item: item.runtime_id)
         return tuple(found)
 
@@ -90,7 +91,7 @@ class MemoryHostRuntimeRepository(_Tables):
                 "foreign key violated",
                 details={"constraint": "fk_host_runtimes__hosts"},
             )
-        tables.host_runtimes[(installation.host_id, installation.runtime_id)] = installation
+        tables.host_runtimes[(installation.host_id, installation.runtime_id)] = deepcopy(installation)
 
     def remove_missing(self, host_id: HostId, present: frozenset[RuntimeId]) -> None:
         tables = self._writable()
@@ -273,8 +274,9 @@ class MemoryHostModelAvailabilityRepository(_Tables):
         current = tables.worker_model_offers.get(snapshot.worker_id)
         if current is not None and not snapshot.supersedes(current):
             return False
-        tables.worker_model_offers[snapshot.worker_id] = snapshot
+        tables.worker_model_offers[snapshot.worker_id] = deepcopy(snapshot)
         return True
 
     def worker_snapshot(self, worker_id: WorkerId) -> WorkerModelSnapshot | None:
-        return self._tables.worker_model_offers.get(worker_id)
+        found = self._tables.worker_model_offers.get(worker_id)
+        return None if found is None else deepcopy(found)

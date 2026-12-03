@@ -81,7 +81,7 @@ _REVIEW_OWNED: Final = (
 )
 _FINDING_OWNED: Final = ("review_id", "local_id", "finding_key", "first_seen_review_id")
 
-_RUN_META: Final = "SELECT revision_id FROM skm_execution.runs WHERE id = %s"
+_RUNS_META: Final = "SELECT id, revision_id FROM skm_execution.runs WHERE id = ANY(%s::uuid[])"
 _INSERT_CHECK: Final = """
 INSERT INTO skm_execution.check_executions (
     id, workspace_id, run_id, task_id, attempt_id, output_id, revision_id,
@@ -148,7 +148,9 @@ UPDATE skm_execution.reviews
  WHERE id = %s
 """
 _REVIEWS_FOR_TASK: Final = "SELECT * FROM skm_execution.reviews WHERE task_id = %s ORDER BY round_no ASC"
-_REVIEW_TASK_WS: Final = "SELECT task_id, workspace_id FROM skm_execution.reviews WHERE id = %s"
+_REVIEWS_TASK_WS: Final = (
+    "SELECT id, task_id, workspace_id FROM skm_execution.reviews WHERE id = ANY(%s::uuid[])"
+)
 _INSERT_FINDING: Final = """
 INSERT INTO skm_execution.review_findings (
     id, review_id, task_id, workspace_id, local_id, finding_key, first_seen_review_id,
@@ -193,12 +195,15 @@ _GET_FIX_BRIEF: Final = "SELECT * FROM skm_execution.fix_briefs WHERE id = %s"
 
 class PostgresCheckRepository:
     def get(self, check_id: CheckExecutionId) -> CheckExecution:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM skm_execution.check_executions WHERE id = %s", (check_id,))
-            row = cur.fetchone()
-        if row is None:
-            raise not_found("check_execution", check_id)
-        return check_from_row(row)
+        def _op() -> CheckExecution:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute("SELECT * FROM skm_execution.check_executions WHERE id = %s", (check_id,))
+                row = cur.fetchone()
+            if row is None:
+                raise not_found("check_execution", check_id)
+            return check_from_row(row)
+
+        return run(_op)
 
     def __init__(self, conn: psycopg.Connection[Any]) -> None:
         self._conn = conn
@@ -208,21 +213,18 @@ class PostgresCheckRepository:
             return
 
         def _op() -> None:
-            rev_cache: dict[UUID, UUID] = {}
+            run_ids = list(dict.fromkeys(UUID(str(ex.run_id)) for ex in executions))
             with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(_RUNS_META, (run_ids,))
+                rev_cache = {as_uuid(rm["id"]): as_uuid(rm["revision_id"]) for rm in cur.fetchall()}
+                rows: list[tuple[Any, ...]] = []
                 for ex in executions:
                     rid = UUID(str(ex.run_id))
                     rev_id = rev_cache.get(rid)
                     if rev_id is None:
-                        cur.execute(_RUN_META, (rid,))
-                        rm = cur.fetchone()
-                        if rm is None:
-                            raise invalid_ref("fk_check_executions__runs_revision", run_id=str(ex.run_id))
-                        rev_id = as_uuid(rm["revision_id"])
-                        rev_cache[rid] = rev_id
+                        raise invalid_ref("fk_check_executions__runs_revision", run_id=str(ex.run_id))
                     started, finished = opt_aware(ex.started_at), opt_aware(ex.finished_at)
-                    cur.execute(
-                        _INSERT_CHECK,
+                    rows.append(
                         (
                             ex.id,
                             ex.workspace_id,
@@ -245,8 +247,9 @@ class PostgresCheckRepository:
                             started,
                             finished,
                             started or finished,
-                        ),
+                        )
                     )
+                cur.executemany(_INSERT_CHECK, rows)
 
         run(_op)
 
@@ -418,20 +421,20 @@ class PostgresReviewRepository:
             return
 
         def _op() -> None:
-            rev_meta: dict[UUID, tuple[UUID, UUID]] = {}
+            review_ids = list(dict.fromkeys(UUID(str(f.review_id)) for f in findings))
             with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(_REVIEWS_TASK_WS, (review_ids,))
+                rev_meta = {
+                    as_uuid(rm["id"]): (as_uuid(rm["task_id"]), as_uuid(rm["workspace_id"]))
+                    for rm in cur.fetchall()
+                }
+                rows: list[tuple[Any, ...]] = []
                 for f in findings:
                     r_uuid = UUID(str(f.review_id))
                     pair = rev_meta.get(r_uuid)
                     if pair is None:
-                        cur.execute(_REVIEW_TASK_WS, (r_uuid,))
-                        rm = cur.fetchone()
-                        if rm is None:
-                            raise invalid_ref("fk_review_findings__reviews", review_id=str(f.review_id))
-                        pair = (as_uuid(rm["task_id"]), as_uuid(rm["workspace_id"]))
-                        rev_meta[r_uuid] = pair
-                    cur.execute(
-                        _INSERT_FINDING,
+                        raise invalid_ref("fk_review_findings__reviews", review_id=str(f.review_id))
+                    rows.append(
                         (
                             f.id,
                             f.review_id,
@@ -449,8 +452,9 @@ class PostgresReviewRepository:
                             to_jsonb(thaw_json(f.location)),
                             opt_jsonb(f.reproduction),
                             f.state.value,
-                        ),
+                        )
                     )
+                cur.executemany(_INSERT_FINDING, rows)
 
         run(_op)
 

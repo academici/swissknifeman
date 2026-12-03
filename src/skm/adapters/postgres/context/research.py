@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -51,6 +51,13 @@ WHERE workspace_id=%s AND project_id=%s
  AND (%s::uuid IS NULL OR id > %s)
 ORDER BY id LIMIT %s
 """
+
+
+def _run[T](call: Callable[[], T]) -> T:
+    try:
+        return call()
+    except psycopg.Error as exc:
+        raise translate_pg_error(exc) from exc
 
 
 def _document(row: dict[str, Any]) -> JsonObject:
@@ -173,16 +180,23 @@ class PostgresResearchRepository:
             parsed_id = UUID(query_id)
         except ValueError as exc:
             raise NotFound(ErrorCode.NOT_FOUND, "research query not found") from exc
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM skm_context.research_queries WHERE id=%s", (parsed_id,))
-            row = cur.fetchone()
-            if row is None:
-                raise NotFound(ErrorCode.NOT_FOUND, "research query not found")
-            cur.execute(
-                "SELECT * FROM skm_context.external_sources WHERE query_id=%s ORDER BY ordinal",
-                (UUID(query_id),),
-            )
-            docs = [_document(d) for d in cur.fetchall()]
+
+        def _fetch() -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute("SELECT * FROM skm_context.research_queries WHERE id=%s", (parsed_id,))
+                row = cur.fetchone()
+                if row is None:
+                    return None, []
+                cur.execute(
+                    "SELECT * FROM skm_context.external_sources WHERE query_id=%s ORDER BY ordinal",
+                    (UUID(query_id),),
+                )
+                return row, cur.fetchall()
+
+        row, doc_rows = _run(_fetch)
+        if row is None:
+            raise NotFound(ErrorCode.NOT_FOUND, "research query not found")
+        docs = [_document(d) for d in doc_rows]
         usage = cast("dict[str, Any] | None", row["usage"])
         delivery = usage.get("_skm_cache_status") if usage is not None else None
         if usage is not None and delivery is not None:
@@ -225,42 +239,55 @@ class PostgresResearchRepository:
     def find_cached(
         self, *, workspace_id: WorkspaceId, project_id: ProjectId, cache_key: str, now: datetime
     ) -> JsonObject | None:
-        with self._conn.cursor() as cur:
-            cur.execute(_CACHED, (workspace_id, project_id, cache_key, now))
-            row = cur.fetchone()
+        def _fetch() -> tuple[Any, ...] | None:
+            with self._conn.cursor() as cur:
+                cur.execute(_CACHED, (workspace_id, project_id, cache_key, now))
+                return cur.fetchone()
+
+        row = _run(_fetch)
         return self.get(str(row[0])) if row else None
 
     def documents(self, document_ids: Sequence[str]) -> tuple[ResearchDocument, ...]:
         if not document_ids:
             return ()
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM skm_context.external_sources WHERE id=ANY(%s::uuid[])",
-                ([UUID(d) for d in document_ids],),
-            )
-            rows = {str(r["id"]): r for r in cur.fetchall()}
+
+        def _fetch() -> dict[str, dict[str, Any]]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT * FROM skm_context.external_sources WHERE id=ANY(%s::uuid[])",
+                    ([UUID(d) for d in document_ids],),
+                )
+                return {str(r["id"]): r for r in cur.fetchall()}
+
+        rows = _run(_fetch)
         return tuple(
             document_from_json(cast("dict[str, Any]", _document(rows[d]))) for d in document_ids if d in rows
         )
 
     def results_for_step(self, step_ref: str) -> tuple[JsonObject, ...]:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM skm_context.research_queries WHERE step_ref=%s ORDER BY retrieved_at,id",
-                (step_ref,),
-            )
-            qrows = cur.fetchall()
-            if not qrows:
-                return ()
-            qids = [r["id"] for r in qrows]
-            cur.execute(
-                "SELECT * FROM skm_context.external_sources WHERE query_id = ANY(%s::uuid[]) "
-                "ORDER BY query_id, ordinal",
-                (qids,),
-            )
-            docs_by_query: dict[UUID, list[JsonObject]] = {}
-            for drow in cur.fetchall():
-                docs_by_query.setdefault(drow["query_id"], []).append(_document(drow))
+        def _fetch() -> tuple[list[dict[str, Any]], dict[UUID, list[JsonObject]]]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT * FROM skm_context.research_queries WHERE step_ref=%s ORDER BY retrieved_at,id",
+                    (step_ref,),
+                )
+                qrows = cur.fetchall()
+                if not qrows:
+                    return [], {}
+                qids = [r["id"] for r in qrows]
+                cur.execute(
+                    "SELECT * FROM skm_context.external_sources WHERE query_id = ANY(%s::uuid[]) "
+                    "ORDER BY query_id, ordinal",
+                    (qids,),
+                )
+                docs_by_query: dict[UUID, list[JsonObject]] = {}
+                for drow in cur.fetchall():
+                    docs_by_query.setdefault(drow["query_id"], []).append(_document(drow))
+                return qrows, docs_by_query
+
+        qrows, docs_by_query = _run(_fetch)
+        if not qrows:
+            return ()
         return tuple(
             {
                 "query_id": str(row["id"]),
@@ -311,12 +338,26 @@ class PostgresResearchRepository:
             qid, cursor = UUID(query_id) if query_id else None, UUID(after) if after else None
         except ValueError as exc:
             raise invalid("invalid_cursor") from exc
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                _LIST,
-                (workspace_id, project_id, qid, qid, origin_prefix, origin_prefix, cursor, cursor, limit + 1),
-            )
-            rows = cur.fetchall()
+
+        def _fetch() -> list[dict[str, Any]]:
+            with self._conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    _LIST,
+                    (
+                        workspace_id,
+                        project_id,
+                        qid,
+                        qid,
+                        origin_prefix,
+                        origin_prefix,
+                        cursor,
+                        cursor,
+                        limit + 1,
+                    ),
+                )
+                return cur.fetchall()
+
+        rows = _run(_fetch)
         return {
             "items": cast("list[JsonValue]", [_document(row) for row in rows[:limit]]),
             "next_after": str(rows[limit - 1]["id"]) if len(rows) > limit else None,

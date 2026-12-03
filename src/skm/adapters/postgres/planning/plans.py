@@ -334,8 +334,10 @@ class PostgresPlanRepository:
         return refs
 
     def find_review_requests_plan(self, project_id: ProjectId, *, for_update: bool = False) -> Plan | None:
-        sql = _REVIEW_REQUESTS_FOR_UPDATE if for_update else _REVIEW_REQUESTS
-        row = run(lambda: self._conn.execute(sql, (project_id,)).fetchone())
+        if for_update:
+            row = run(lambda: self._conn.execute(_REVIEW_REQUESTS_FOR_UPDATE, (project_id,)).fetchone())
+        else:
+            row = run(lambda: self._conn.execute(_REVIEW_REQUESTS, (project_id,)).fetchone())
         return None if row is None else plan_from_row(row)
 
     def superseded_by(self, plan_id: PlanId) -> tuple[PlanId, ...]:

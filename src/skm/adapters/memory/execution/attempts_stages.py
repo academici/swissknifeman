@@ -30,6 +30,7 @@ from skm.modules.execution.domain.stored_payloads import (
     already_exists,
     field_owned,
     invalid_ref,
+    invalid_transition,
     not_found,
     validate_step_note,
     version_conflict,
@@ -390,6 +391,8 @@ class MemoryStepRepository:
         cur = self._state.steps.get(step_id)
         if cur is None:
             raise not_found("attempt_step", step_id)
+        if cur.state is not StepState.STARTED:
+            raise invalid_transition("touch_progress requires a started step", step_id=str(step_id))
         updated = replace(
             cur,
             last_progress_at=at,
@@ -458,12 +461,13 @@ class MemoryStepRepository:
         before = len(rows)
         for entry in calls:
             self.get(entry.step_id)
-            rows.setdefault((entry.step_id, entry.call.call_id), entry)
+            rows.setdefault((entry.step_id, entry.call.call_id), clone_value(entry))
         return len(rows) - before
 
     def tool_calls(self, step_id: StepId, *, after: str, limit: int) -> tuple[ToolCallObservation, ...]:
         return tuple(
-            sorted(
+            clone_value(entry)
+            for entry in sorted(
                 (
                     entry
                     for entry in self._state.step_tool_calls.values()

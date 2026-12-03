@@ -117,9 +117,18 @@ class MemoryBudgetRepository:
 
     def record_spend(self, account_ids: Sequence[UUID], amount: Decimal) -> None:
         self._backend.core.require_writable()
+        if amount <= 0 or not account_ids:
+            raise schema_invalid("observed spend requires positive amount and non-empty account_ids")
+        ordered_ids = sorted(set(account_ids), key=str)
         rows = self._state.budget_accounts
-        moved, _ = record_spend([rows[account_id] for account_id in account_ids], amount)
-        rows.update((account.id, account) for account in moved)
+        accounts: list[BudgetAccount] = []
+        for account_id in ordered_ids:
+            found = rows.get(account_id)
+            if found is None:
+                raise invalid_ref("observed_budget_accounts")
+            accounts.append(found)
+        moved, _ = record_spend(accounts, amount)
+        rows.update((account.id, clone_value(account)) for account in moved)
 
     def reserve(self, account_ids: Sequence[UUID], amount: Decimal) -> bool:
         self._backend.core.require_writable()
@@ -321,15 +330,18 @@ class MemoryDecisionRepository:
     def find_reusable(
         self, project_id: ProjectId, question_key: str, question_digest: str
     ) -> DecisionRecord | None:
-        for rec in self._state.decision_records.values():
-            if (
-                rec.project_id == project_id
-                and rec.question_key == question_key
-                and rec.question_input_digest == question_digest
-                and rec.status == "applied"
-            ):
-                return clone_value(rec)
-        return None
+        matches = [
+            rec
+            for rec in self._state.decision_records.values()
+            if rec.project_id == project_id
+            and rec.question_key == question_key
+            and rec.question_input_digest == question_digest
+            and rec.status == "applied"
+        ]
+        if not matches:
+            return None
+        best = max(matches, key=lambda rec: (rec.created_at, str(rec.id)))
+        return clone_value(best)
 
     def add_record(self, record: DecisionRecord) -> None:
         self._backend.core.require_writable()

@@ -128,7 +128,12 @@ class MemoryPrincipalRepository:
 
     def set_first_password(self, principal_id: PrincipalId, password_hash: bytes) -> bool:
         self._state.core.require_writable()
-        if self.get(principal_id).kind is not PrincipalKind.HUMAN or principal_id in self._tables.passwords:
+        principal = self._tables.principals.get(principal_id)
+        if (
+            principal is None
+            or principal.kind is not PrincipalKind.HUMAN
+            or principal_id in self._tables.passwords
+        ):
             return False
         self._tables.passwords[principal_id] = password_hash
         return True

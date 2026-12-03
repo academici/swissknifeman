@@ -31,7 +31,12 @@ code = "QUOTA_EXHAUSTED"
 scope = "request"
 signal_any = {}
 signal_not_in = {}
-text_contains_any = ["individual quota reached.", "quota exhausted", "exhausted your capacity"]
+text_contains_any = [
+    "individual quota reached.",
+    "third-party quota reached",
+    "quota exhausted",
+    "exhausted your capacity",
+]
 retryable = false
 safe_message = "Antigravity quota exhausted"
 retry_after_from = "limit_resets_at"
@@ -91,7 +96,11 @@ code = "RUNTIME_TRANSPORT"
 scope = "provider"
 signal_any = {retry_category = ["repeated_error_steps"]}
 signal_not_in = {}
-text_contains_any = []
+text_contains_any = [
+    "connection reset by peer",
+    "loadcodeassist",
+    "network issue connecting to the server",
+]
 retryable = true
 safe_message = "Antigravity repeated error steps without completing a response"
 retry_after_from = "limit_resets_at"

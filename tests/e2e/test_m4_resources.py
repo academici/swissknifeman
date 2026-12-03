@@ -381,7 +381,7 @@ def test_skills_reconciliation_matches_porting_report():
     assert counts["packs"] == len(export["packs"])
     assert counts["migrated"] == sum(p["skill_count"] for p in export["packs"])
     assert counts["excluded"] == len(export["excluded_skills"])
-    assert counts["source_total"] == counts["migrated"] + counts["excluded"]
+    assert counts["source_total"] == counts["migrated"] + counts["excluded"] == 218
     for pack in export["packs"]:
         skills = {skill["key"] for skill in pack["skills"]}
         assert len(skills) == len(pack["skills"]) == pack["skill_count"]

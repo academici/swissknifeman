@@ -122,6 +122,8 @@ def render_codex_config_toml(request: AgentRequest, *, proxy_bridge: LocalProxyB
     if request.config_mode == "isolated":
         lines.append('cli_auth_credentials_store = "file"')
     network_access = codex_network_access(request, proxy_bridge)
+    if not network_access and not (request.permissions.tools & _NETWORK_TOOLS):
+        lines.append('web_search = "disabled"')
     lines.extend(("", "[sandbox_workspace_write]", f"network_access = {str(network_access).lower()}"))
     network = request.permissions.network
     if network.mode == "allowlist":

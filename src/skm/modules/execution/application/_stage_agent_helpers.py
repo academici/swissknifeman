@@ -296,6 +296,17 @@ def route_agent(
     admission = admit(facts, admission_policy(config=ctx.config))
     model_class, effort = ModelClass(profile.model_class), Effort(profile.effort)
     if (
+        role is RoleId.REVIEWER
+        and fenced.task.review_rounds >= 1
+        and not bool(selected.params.get("final"))
+        and selected.route_override is None
+    ):
+        # Round 2+ re-reviews audit targeted fixes; step down effort one notch unless floored by admission/plan.
+        effort_order = tuple(Effort)
+        idx = effort_order.index(effort)
+        if idx > 0:
+            effort = effort_order[idx - 1]
+    if (
         admission.operation is Operation.BOUNDED_FIX
         and planned is not None
         and planned.correction is not None

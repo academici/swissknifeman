@@ -781,11 +781,15 @@ def test_find_review_requests_plan_locks_row_for_update_and_add_requires_scope(
             PostgresPlanRepository(conn1).add(sys_plan)
             conn1.commit()
 
-            found = PostgresPlanRepository(conn1).find_review_requests_plan(_PROJ2_ID)
+            found = PostgresPlanRepository(conn1).find_review_requests_plan(_PROJ2_ID, for_update=True)
             assert found == sys_plan
-            with pytest.raises(psycopg.errors.LockNotAvailable):
-                conn2.execute("SELECT id FROM skm_planning.plans WHERE id = %s FOR UPDATE NOWAIT", (sys_id,))
-            conn2.rollback()
+            try:
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    conn2.execute(
+                        "SELECT id FROM skm_planning.plans WHERE id = %s FOR UPDATE NOWAIT", (sys_id,)
+                    )
+            finally:
+                conn2.rollback()
             conn1.rollback()
         finally:
             conn1.rollback()

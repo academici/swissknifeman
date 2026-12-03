@@ -306,6 +306,7 @@ def test_service_cannot_release_owner_or_emergency_hold(side: Any):
 
 
 def test_sdk_closes_selected_http_profile_on_error(tmp_path, monkeypatch):
+    from skm.bootstrap import instance_profiles
     from skm.bootstrap import sdk as bootstrap
     from skm.sdk import connect
 
@@ -314,10 +315,16 @@ def test_sdk_closes_selected_http_profile_on_error(tmp_path, monkeypatch):
 
     def load(path, env, home, *, instance):
         selected.append((path, instance))
-        return SimpleNamespace(access_mode="http", installation_id=None, machine_database_url=None)
+        return SimpleNamespace(
+            access_mode="http",
+            installation_id=None,
+            machine_database_url=None,
+            instance_profile=instance,
+        )
 
     client = SimpleNamespace(close=lambda: closed.append(True))
     monkeypatch.setattr(bootstrap, "load_bootstrap", load)
+    monkeypatch.setattr(instance_profiles, "verified_config", lambda cfg, *_args: cfg)
     monkeypatch.setattr(bootstrap, "open_http_client", lambda *_: client)
     config = tmp_path / "hub.toml"
 

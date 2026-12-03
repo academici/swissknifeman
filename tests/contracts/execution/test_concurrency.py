@@ -197,8 +197,10 @@ def test_revision_start_lock_serializes_audit_visibility(exec_side: ExecSide) ->
                 contender = PostgresRunRepository(conn)
                 contender.lock_revision_start(exec_side.rev2)
                 assert not contender.has_active_readiness_audit(exec_side.rev1)
-                with pytest.raises(psycopg.errors.LockNotAvailable):
+                with pytest.raises(SkmError) as lock_err:
                     contender.lock_revision_start(exec_side.rev1)
+                assert lock_err.value.code is ErrorCode.SERIALIZATION_FAILURE
+                assert isinstance(lock_err.value.__cause__, psycopg.errors.LockNotAvailable)
                 conn.rollback()
         audit.commit()
     with exec_side.uow() as start:

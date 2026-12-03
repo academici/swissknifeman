@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from skm.adapters.postgres.access import repositories as access_repositories
+from skm.adapters.postgres.context import research as context_research
 from skm.adapters.postgres.execution import (
     attempts_stages,
     budgets,
@@ -112,6 +113,69 @@ def _is_partial(conn: psycopg.Connection[Any], index: str) -> bool:
         pytest.param(attempts_stages._REAP_CONFIRMED, id="reap-receipt-of-stage"),
         pytest.param(decisions_effects._UNRESOLVED_EFFECTS, id="unresolved-effects"),
         pytest.param(decisions_effects._COUNT_DECISIONS_FOR_TASK, id="decision-count-of-task"),
+        pytest.param(context_research._LIST, id="external-sources-list"),
+        pytest.param(
+            """
+            SELECT 1 FROM skm_execution.runs
+             WHERE revision_id = %s AND kind = 'readiness_audit'
+               AND status NOT IN ('succeeded', 'failed', 'cancelled') LIMIT 1
+            """,
+            id="active-readiness-audit",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_execution.runs WHERE project_id = %s "
+            "ORDER BY created_at DESC, id DESC LIMIT %s",
+            id="runs-of-project-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_execution.decision_requests WHERE run_id = %s "
+            "ORDER BY created_at DESC, id DESC LIMIT %s",
+            id="decision-requests-of-run-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_knowledge.memory_entries "
+            "WHERE scope_kind = %s AND scope_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
+            id="memory-entries-of-scope-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_knowledge.lessons WHERE scope_id = %s AND state = %s "
+            "ORDER BY updated_at DESC, id DESC LIMIT %s",
+            id="lessons-of-scope-state-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_planning.plans "
+            "WHERE workspace_id = %s AND project_id = %s AND purpose = 'standard' "
+            "ORDER BY updated_at DESC, id DESC LIMIT %s",
+            id="standard-plans-of-project-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_learning.candidates WHERE scope_id = %s "
+            "ORDER BY updated_at DESC, id DESC LIMIT %s",
+            id="candidates-of-scope-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_artifacts.files WHERE workspace_id = %s "
+            "ORDER BY created_at DESC, id DESC LIMIT %s",
+            id="files-of-workspace-desc",
+        ),
+        pytest.param(
+            "SELECT id FROM skm_execution.assignments WHERE state = 'available' AND workspace_id = %s "
+            "ORDER BY available_at, priority, id LIMIT %s",
+            id="available-assignments-of-workspace",
+        ),
+        pytest.param(
+            'SELECT id FROM skm_core.outbox WHERE destination COLLATE "C" >= %s COLLATE "C" '
+            "AND state IN ('pending', 'failed') "
+            'ORDER BY destination COLLATE "C", available_at, id LIMIT %s',
+            id="outbox-due-by-destination-prefix",
+        ),
+        pytest.param(
+            (
+                "SELECT id FROM skm_core.outbox WHERE state = 'dead' "
+                "AND id::text > %s ORDER BY id::text LIMIT %s"
+            ),
+            id="outbox-dead-id-keyset",
+        ),
     ],
 )
 def test_statement_reaches_an_index(plan_database: TestDatabase, statement: str) -> None:

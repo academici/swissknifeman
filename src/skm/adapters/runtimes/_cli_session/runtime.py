@@ -197,6 +197,26 @@ class _ManagedSession:
     driver: threading.Thread | None = None
 
 
+def _cancellation_from_result(
+    res: RuntimeResult,
+    *,
+    already_done: bool = True,
+    ignored_events: list[str] | None = None,
+) -> CancellationResult:
+    failure = res.failure
+    stopped = failure is None or failure.details.get("reason") != "cleanup_unconfirmed"
+    ignored = ignored_events or []
+    if already_done and res.outcome != "cancelled":
+        return CancellationResult(stopped=stopped, signal_used=None, ignored=False)
+    if (failure is not None and failure.code is ErrorCode.CANCEL_IGNORED) or len(ignored) >= 2:
+        return CancellationResult(stopped=stopped, signal_used="SIGKILL", ignored=True)
+    if len(ignored) == 1:
+        return CancellationResult(stopped=stopped, signal_used="SIGTERM", ignored=False)
+    if res.outcome == "cancelled":
+        return CancellationResult(stopped=stopped, signal_used="SIGINT", ignored=False)
+    return CancellationResult(stopped=stopped, signal_used=None, ignored=False)
+
+
 class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
     """Session lifecycle shared by production CLI runtimes; adapters fill in the CLI specifics."""
 
@@ -261,7 +281,9 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         self._auth_state = AuthState.UNKNOWN
         self._lock = threading.RLock()
         self._sessions: dict[str, _ManagedSession] = {}
-        self._completed_results: OrderedDict[str, tuple[SessionHandle, RuntimeResult]] = OrderedDict()
+        self._completed_results: OrderedDict[
+            str, tuple[SessionHandle, RuntimeResult, CancellationResult | None]
+        ] = OrderedDict()
 
     # Adapter-specific hooks ------------------------------------------------------------------
 
@@ -580,7 +602,13 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
     @override
     def cancel(self, handle: SessionHandle, *, grace_seconds: float) -> CancellationResult:
         del grace_seconds  # Escalation follows the normative CliSession cancel stages.
-        managed = self._lookup(handle)
+        with self._lock:
+            cached = self._completed_results.get(handle.request_id)
+            if cached is not None and cached[0] is handle:
+                if cached[2] is not None:
+                    return cached[2]
+                return _cancellation_from_result(cached[1])
+            managed = self._lookup_locked(handle)
         with managed.cond:
             if managed.cancellation is not None:
                 return managed.cancellation
@@ -592,20 +620,9 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
 
             ignored_events = [ev.signal for ev in managed.emitted if isinstance(ev, CancelIgnored)]
             res = managed.cli_session.result()
-            failure = res.failure
-            stopped = failure is None or failure.details.get("reason") != "cleanup_unconfirmed"
-            if already_done and res.outcome != "cancelled":
-                result_cancel = CancellationResult(stopped=stopped, signal_used=None, ignored=False)
-            elif (failure is not None and failure.code is ErrorCode.CANCEL_IGNORED) or len(
-                ignored_events
-            ) >= 2:
-                result_cancel = CancellationResult(stopped=stopped, signal_used="SIGKILL", ignored=True)
-            elif len(ignored_events) == 1:
-                result_cancel = CancellationResult(stopped=stopped, signal_used="SIGTERM", ignored=False)
-            elif res.outcome == "cancelled":
-                result_cancel = CancellationResult(stopped=stopped, signal_used="SIGINT", ignored=False)
-            else:
-                result_cancel = CancellationResult(stopped=stopped, signal_used=None, ignored=False)
+            result_cancel = _cancellation_from_result(
+                res, already_done=already_done, ignored_events=ignored_events
+            )
             managed.cancellation = result_cancel
             return result_cancel
 
@@ -615,17 +632,16 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
             cached = self._completed_results.get(handle.request_id)
             if cached is not None and cached[0] is handle:
                 return cached[1]
-        managed = self._lookup(handle)
+            managed = self._lookup_locked(handle)
         with managed.cond:
             while not managed.done:
                 managed.cond.wait(timeout=_WAIT_SECONDS)
+            cached_cancel = managed.cancellation
         res = managed.cli_session.result()
         self._update_auth_from_result(res)
         with self._lock:
             self._sessions.pop(handle.request_id, None)
-            self._completed_results[handle.request_id] = (handle, res)
-            while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
-                self._completed_results.popitem(last=False)
+            self._record_completed_locked(handle, res, cached_cancel)
         return res
 
     def _drive_session(self, managed: _ManagedSession) -> None:
@@ -658,12 +674,11 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
                             if evicted is not None and evicted.done:
                                 self._sessions.pop(req_id, None)
                                 with suppress(SkmError, RuntimeError):
-                                    self._completed_results[req_id] = (
+                                    self._record_completed_locked(
                                         evicted.handle,
                                         evicted.cli_session.result(),
+                                        evicted.cancellation,
                                     )
-                        while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
-                            self._completed_results.popitem(last=False)
 
     def _update_auth_from_result(self, res: RuntimeResult) -> None:
         with self._lock:
@@ -672,12 +687,25 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
             elif res.failure is not None and res.failure.code is ErrorCode.RUNTIME_AUTH_EXPIRED:
                 self._auth_state = AuthState.EXPIRED
 
-    def _lookup(self, handle: SessionHandle) -> _ManagedSession:
-        with self._lock:
-            managed = self._sessions.get(handle.request_id)
+    def _record_completed_locked(
+        self,
+        handle: SessionHandle,
+        res: RuntimeResult,
+        cancellation: CancellationResult | None,
+    ) -> None:
+        self._completed_results[handle.request_id] = (handle, res, cancellation)
+        while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
+            self._completed_results.popitem(last=False)
+
+    def _lookup_locked(self, handle: SessionHandle) -> _ManagedSession:
+        managed = self._sessions.get(handle.request_id)
         if managed is None or managed.handle is not handle:
             raise ValueError(f"session handle does not belong to this {type(self).__name__} instance")
         return managed
+
+    def _lookup(self, handle: SessionHandle) -> _ManagedSession:
+        with self._lock:
+            return self._lookup_locked(handle)
 
     def _probe_for_start(self, request: AgentRequest) -> ProbedT:
         candidate = self._binary or self.default_binary

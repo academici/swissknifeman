@@ -384,7 +384,7 @@ def revisions_pinning_file_version(conn: psycopg.Connection, file_version_id: UU
 
 _FIRST_REV_NO: Final = """
 SELECT MIN(r.revision_no)
-  FROM skm_planning.plan_revision_members m
+  FROM skm_planning.revision_members m
   JOIN skm_planning.plan_revisions r ON r.id = m.revision_id
  WHERE r.plan_id = %s
    AND m.entity_id = %s
@@ -392,7 +392,7 @@ SELECT MIN(r.revision_no)
 
 _FOREIGN_REV_ENTITIES: Final = """
 SELECT DISTINCT m.entity_id
-  FROM skm_planning.plan_revision_members m
+  FROM skm_planning.revision_members m
   JOIN skm_planning.plan_revisions r ON r.id = m.revision_id
   JOIN skm_planning.plans p ON p.id = r.plan_id
  WHERE p.workspace_id = %s

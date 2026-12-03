@@ -407,7 +407,8 @@ def test_capabilities_registry_and_doctor_layers(tmp_path: Path) -> None:
     home = _StubHomeReader({"codex.user_config": b"[features]\nhooks = true\n"})
     layers = read_codex_layers(fs, home)
     by_id = {str(layer["layer"]): layer for layer in layers}
-    assert set(by_id) == {"user", "project"}
+    assert set(by_id) == {"user", "project", "hooks"}
+    assert by_id["hooks"]["exists"] is False
     assert by_id["user"]["exists"] is True
     assert by_id["user"]["valid"] is True
     assert by_id["project"]["exists"] is True

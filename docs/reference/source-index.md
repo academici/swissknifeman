@@ -25,7 +25,7 @@ uv run --frozen python tools/source_index.py --tests src/skm/modules/planning/do
 | [`src/skm/adapters/execution`](../../src/skm/adapters/execution/) | Contract package boundary (P00.04.f). | — | `contracts/context` |
 | [`src/skm/adapters/exports`](../../src/skm/adapters/exports/) | Contract package boundary (P00.04.f). | — | `integration/exports`, `unit/exports/host`; also elsewhere |
 | [`src/skm/adapters/git`](../../src/skm/adapters/git/) | Git adapters: the safe subprocess runner, repository inspection, snapshots, task integration and hooks. | — | `integration/git`; also elsewhere |
-| [`src/skm/adapters/host_commands`](../../src/skm/adapters/host_commands/) | Contract package boundary (P00.04.f). | — | `integration/integrations`, `unit/adapters`, `unit/cli` |
+| [`src/skm/adapters/host_commands`](../../src/skm/adapters/host_commands/) | Contract package boundary (P00.04.f). | — | `unit/adapters`, `integration/integrations`, `unit/cli` |
 | [`src/skm/adapters/http_client`](../../src/skm/adapters/http_client/) | Contract package boundary (P00.04.f). | — | `unit/adapters/http_client`; also elsewhere |
 | [`src/skm/adapters/integrations`](../../src/skm/adapters/integrations/) | Contract package boundary (P00.04.f). | `registry.py` | `integration/integrations`, `integration/integrations/claude_code`, `integration/integrations/codex`, `integration/integrations/cursor`, `integration/integrations/grok`, `unit/adapters/integrations`, `unit/integrations/checks`, `unit/integrations/domain`; also elsewhere |
 | [`src/skm/adapters/knowledge`](../../src/skm/adapters/knowledge/) | Contract package boundary (P00.04.f). | — | `integration/knowledge`; also elsewhere |

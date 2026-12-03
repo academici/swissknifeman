@@ -493,7 +493,7 @@ def _snapshot_document(snapshot: WorkerModelSnapshot) -> str:
                     "host_id": str(item.host_id),
                     "runtime_id": item.runtime_id,
                     "version": item.version,
-                    "binary_locator": item.binary_locator,
+                    **({"binary_locator": item.binary_locator} if item.binary_locator is not None else {}),
                     "auth_state": item.auth_state.value,
                     "detected_at": item.detected_at.isoformat(),
                     "details": dict(item.details),

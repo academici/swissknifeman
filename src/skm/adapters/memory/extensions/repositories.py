@@ -100,7 +100,23 @@ class MemoryPackRepository(_Tables):
             for row in tables.pack_versions.values()
             if (pack_id is None or row.pack_id == pack_id) and (state is None or row.state is state)
         ]
-        return tuple(sorted(rows, key=lambda row: (row.slug, str(row.version_id))))
+        return tuple(
+            sorted(
+                rows,
+                key=lambda row: (
+                    row.slug,
+                    -row.version.major,
+                    -row.version.minor,
+                    -row.version.patch,
+                    0 if row.version.prerelease is None else 1,
+                    tuple(
+                        (0, int(p), "") if p.isdigit() else (1, 0, p)
+                        for p in (row.version.prerelease or "").split(".")
+                    ),
+                    str(row.version_id),
+                ),
+            )
+        )
 
     def add_version(self, version: PackVersion) -> None:
         tables = self._writable()
@@ -171,11 +187,15 @@ class MemoryResourceRepository(_Tables):
         self, kind: ResourceKind, key: ResourceKey, pack_version_ids: Sequence[PackVersionId]
     ) -> tuple[ResourceVersionSummary, ...]:
         wanted = set(pack_version_ids)
-        return tuple(
-            resource_summary(row)
-            for row in self._tables.versions.values()
-            if row.kind is kind and row.key == key and row.pack_version_id in wanted
+        rows = sorted(
+            (
+                row
+                for row in self._tables.versions.values()
+                if row.kind is kind and row.key == key and row.pack_version_id in wanted
+            ),
+            key=lambda row: str(row.id),
         )
+        return tuple(resource_summary(row) for row in rows)
 
     def list_in_pack_versions(
         self, pack_version_ids: Sequence[PackVersionId], *, kind: ResourceKind | None

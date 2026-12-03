@@ -176,7 +176,26 @@ class PostgresCandidateRepository:
             )
         )
         page = page_of(found, limit, key, lambda r: (r["updated_at"], r["id"]))
-        return Page(tuple(self._project(row) for row in page.items), page.next)
+        if not page.items:
+            return Page((), page.next)
+        cids = [CandidateId(row["id"]) for row in page.items]
+        proposals_map = self._proposals.for_candidates(cids)
+        reviews_map, proposal_reviews_map = self._reviews.for_candidates(cids)
+        items: list[Candidate] = []
+        for row in page.items:
+            candidate = candidate_from_row(row)
+            pending = proposed_update(
+                proposals_map.get(candidate.id, ()),
+                proposal_reviews_map.get(candidate.id, ()),
+            )
+            items.append(
+                replace(
+                    candidate,
+                    proposed_update=proposal_view(pending) if pending is not None else None,
+                    review_status=review_status(reviews_map.get(candidate.id, ())),
+                )
+            )
+        return Page(tuple(items), page.next)
 
     def ids_for_recompute(
         self, workspace_id: WorkspaceId, *, after: CandidateId | None, limit: int

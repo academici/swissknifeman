@@ -1,5 +1,6 @@
 """Append-only PostgreSQL learning signals, proposal snapshots and reviews."""
 
+from collections.abc import Sequence
 from dataclasses import astuple
 from typing import Final
 
@@ -72,7 +73,7 @@ SELECT * FROM skm_learning.candidate_reviews WHERE candidate_id = %s ORDER BY cr
 _PROPOSAL_REVIEWS: Final = """
 SELECT r.* FROM skm_learning.candidate_reviews r
 JOIN skm_learning.candidate_proposals p ON p.id = r.proposal_id
-WHERE p.candidate_id = %s ORDER BY r.created_at, r.id
+WHERE r.candidate_id = %s AND p.candidate_id = %s ORDER BY r.created_at, r.id
 """
 
 
@@ -119,6 +120,23 @@ class PostgresCandidateProposalRepository:
             _proposal(row) for row in rows(lambda: self._conn.execute(_PROPOSALS_ALL, (candidate_id,)))
         )
 
+    def for_candidates(
+        self, candidate_ids: Sequence[CandidateId]
+    ) -> dict[CandidateId, tuple[CandidateProposal, ...]]:
+        if not candidate_ids:
+            return {}
+        found: dict[CandidateId, list[CandidateProposal]] = {}
+        for row in rows(
+            lambda: self._conn.execute(
+                "SELECT * FROM skm_learning.candidate_proposals WHERE candidate_id = ANY(%s::uuid[]) "
+                "ORDER BY observed_at DESC, id DESC",
+                (list(candidate_ids),),
+            )
+        ):
+            prop = _proposal(row)
+            found.setdefault(prop.candidate_id, []).append(prop)
+        return {cid: tuple(items) for cid, items in found.items()}
+
     def list(self, candidate_id: CandidateId, *, after: Cursor | None, limit: int) -> Page[CandidateProposal]:
         key, when, row_id = paging(after, limit, {"proposals": str(candidate_id)})
         found = rows(
@@ -142,5 +160,30 @@ class PostgresCandidateReviewRepository:
     def for_proposals(self, candidate_id: CandidateId) -> tuple[CandidateReview, ...]:
         return tuple(
             review_from_row(row)
-            for row in rows(lambda: self._conn.execute(_PROPOSAL_REVIEWS, (candidate_id,)))
+            for row in rows(lambda: self._conn.execute(_PROPOSAL_REVIEWS, (candidate_id, candidate_id)))
+        )
+
+    def for_candidates(
+        self, candidate_ids: Sequence[CandidateId]
+    ) -> tuple[
+        dict[CandidateId, tuple[CandidateReview, ...]], dict[CandidateId, tuple[CandidateReview, ...]]
+    ]:
+        if not candidate_ids:
+            return {}, {}
+        all_reviews: dict[CandidateId, list[CandidateReview]] = {}
+        proposal_reviews: dict[CandidateId, list[CandidateReview]] = {}
+        for row in rows(
+            lambda: self._conn.execute(
+                "SELECT * FROM skm_learning.candidate_reviews WHERE candidate_id = ANY(%s::uuid[]) "
+                "ORDER BY created_at, id",
+                (list(candidate_ids),),
+            )
+        ):
+            rev = review_from_row(row)
+            all_reviews.setdefault(rev.candidate_id, []).append(rev)
+            if rev.proposal_id is not None:
+                proposal_reviews.setdefault(rev.candidate_id, []).append(rev)
+        return (
+            {cid: tuple(items) for cid, items in all_reviews.items()},
+            {cid: tuple(items) for cid, items in proposal_reviews.items()},
         )

@@ -50,13 +50,13 @@ _WRITE_TIME: Final = """
 WITH partition AS (SELECT %s::uuid AS workspace_id, %s::text AS source, %s::uuid AS repository_id)
 SELECT greatest(clock_timestamp(), max(recorded_at) + interval '1 microsecond') FROM (
     SELECT max(i.created_at) FROM skm_knowledge.graph_indexes i JOIN partition p USING (workspace_id, source)
-    WHERE i.repository_id IS NOT DISTINCT FROM p.repository_id
+    WHERE ((i.repository_id = p.repository_id) OR (p.repository_id IS NULL AND i.repository_id IS NULL))
     UNION ALL
     SELECT max(n.updated_at) FROM skm_knowledge.graph_nodes n JOIN partition p USING (workspace_id, source)
-    WHERE n.repository_id IS NOT DISTINCT FROM p.repository_id
+    WHERE ((n.repository_id = p.repository_id) OR (p.repository_id IS NULL AND n.repository_id IS NULL))
     UNION ALL
     SELECT max(e.created_at) FROM skm_knowledge.graph_edges e JOIN partition p USING (workspace_id, source)
-    WHERE e.repository_id IS NOT DISTINCT FROM p.repository_id
+    WHERE ((e.repository_id = p.repository_id) OR (p.repository_id IS NULL AND e.repository_id IS NULL))
 ) AS stamps(recorded_at)
 """
 _UPSERT_NODES: Final = """
@@ -113,12 +113,14 @@ SELECT id, false FROM updated UNION ALL SELECT id, true FROM inserted
 """
 _REMOVE_EDGES: Final = """
 DELETE FROM skm_knowledge.graph_edges
-WHERE workspace_id = %s AND source = %s AND repository_id IS NOT DISTINCT FROM %s::uuid
+WHERE workspace_id = %s AND source = %s
+  AND ((repository_id = %s::uuid) OR (%s::uuid IS NULL AND repository_id IS NULL))
   AND id <> ALL(%s::uuid[])
 """
 _REMOVE_NODES: Final = """
 DELETE FROM skm_knowledge.graph_nodes n
-WHERE n.workspace_id = %s AND n.source = %s AND n.repository_id IS NOT DISTINCT FROM %s::uuid
+WHERE n.workspace_id = %s AND n.source = %s
+  AND ((n.repository_id = %s::uuid) OR (%s::uuid IS NULL AND n.repository_id IS NULL))
   AND n.id <> ALL(%s::uuid[])
   AND NOT EXISTS (
       SELECT 1 FROM skm_knowledge.graph_edges e WHERE e.workspace_id = n.workspace_id AND e.src_node_id = n.id
@@ -143,7 +145,7 @@ FROM jsonb_to_recordset(%s) AS keys(source text, repository_id uuid)
 CROSS JOIN LATERAL (
     SELECT * FROM skm_knowledge.graph_indexes i
     WHERE i.workspace_id = %s AND i.source = keys.source
-      AND i.repository_id IS NOT DISTINCT FROM keys.repository_id
+      AND ((i.repository_id = keys.repository_id) OR (keys.repository_id IS NULL AND i.repository_id IS NULL))
     ORDER BY i.generation DESC LIMIT 1
 ) i
 """
@@ -240,7 +242,8 @@ _NODE_ROWS: Final = """
 SELECT to_jsonb(n) - 'created_at' - 'updated_at' || jsonb_build_object('index_id', (
     SELECT i.id FROM skm_knowledge.graph_indexes i
     WHERE i.workspace_id = n.workspace_id AND i.source = n.source
-      AND i.repository_id IS NOT DISTINCT FROM n.repository_id AND i.created_at = n.updated_at
+      AND ((i.repository_id = n.repository_id) OR (n.repository_id IS NULL AND i.repository_id IS NULL))
+      AND i.created_at = n.updated_at
       AND i.limitations @> '[{"tracked_rows": true}]'::jsonb
 )) FROM skm_knowledge.graph_nodes n
 WHERE n.workspace_id = %s AND (n.id = ANY(%s::uuid[]) OR n.node_key = ANY(%s::text[]))
@@ -250,7 +253,8 @@ _NEIGHBOR_EDGES: Final = """
 SELECT to_jsonb(e) - 'created_at' || jsonb_build_object('index_id', (
     SELECT i.id FROM skm_knowledge.graph_indexes i
     WHERE i.workspace_id = e.workspace_id AND i.source = e.source
-      AND i.repository_id IS NOT DISTINCT FROM e.repository_id AND i.created_at = e.created_at
+      AND ((i.repository_id = e.repository_id) OR (e.repository_id IS NULL AND i.repository_id IS NULL))
+      AND i.created_at = e.created_at
       AND i.limitations @> '[{"tracked_rows": true}]'::jsonb
 )) FROM skm_knowledge.graph_edges e
 WHERE workspace_id = %s AND src_node_id = ANY(%s::uuid[]) AND dst_node_id = ANY(%s::uuid[])
@@ -365,11 +369,17 @@ class PostgresGraphRepository:
             if replace_existing:
                 removed_edges = run(
                     lambda: (
-                        self._conn.execute(_REMOVE_EDGES, (*partition, [row[0] for row in stored])).rowcount
+                        self._conn.execute(
+                            _REMOVE_EDGES, (*partition, partition[2], [row[0] for row in stored])
+                        ).rowcount
                     )
                 )
                 removed_nodes = run(
-                    lambda: self._conn.execute(_REMOVE_NODES, (*partition, list(ids.values()))).rowcount
+                    lambda: (
+                        self._conn.execute(
+                            _REMOVE_NODES, (*partition, partition[2], list(ids.values()))
+                        ).rowcount
+                    )
                 )
             if index is not None:
                 self._add_index(index, recorded_at)

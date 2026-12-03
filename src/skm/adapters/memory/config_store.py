@@ -13,10 +13,8 @@ pending writes. The mark lives outside the state, so a committed copy does not c
 of work.
 """
 
-import weakref
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from threading import Lock
 from typing import Final, cast
 from uuid import UUID
 
@@ -37,27 +35,13 @@ __all__ = [
 
 _ROW_FIELDS: Final = frozenset({"id", "key", "op", "value", "locked", "row_version"})
 
-# id(working core) -> weak reference; an entry disappears with its working copy.
-_MARKED: dict[int, weakref.ref[MemoryCoreState]] = {}
-_MARK_LOCK = Lock()
-
 
 def _mark(core: MemoryCoreState) -> None:
-    key = id(core)
-
-    def forget(_ref: weakref.ref[MemoryCoreState]) -> None:
-        with _MARK_LOCK:
-            if _MARKED.get(key) is _ref:
-                del _MARKED[key]
-
-    with _MARK_LOCK:
-        _MARKED[key] = weakref.ref(core, forget)
+    core.config_pending = True
 
 
 def _marked(core: MemoryCoreState) -> bool:
-    with _MARK_LOCK:
-        found = _MARKED.get(id(core))
-    return found is not None and found() is core
+    return core.config_pending
 
 
 def entry_row(entry: StoredContribution) -> JsonObject:
@@ -80,7 +64,7 @@ def _contribution(scope_id: UUID, key: str, row: JsonObject) -> StoredContributi
             entry_id=UUID(cast("str", row["id"])),
             key=key,
             op=cast("StoredOp", row["op"]),
-            value=row["value"],
+            value=deepcopy(row["value"]),
             locked=cast("bool", row["locked"]),
             row_version=cast("int", row["row_version"]),
         )

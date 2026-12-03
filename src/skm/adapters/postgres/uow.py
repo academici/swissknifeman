@@ -13,7 +13,7 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from types import TracebackType
-from typing import Final, Literal, Self
+from typing import Any, Final, Literal, Self
 
 import psycopg
 
@@ -29,7 +29,14 @@ from skm.kernel.events import DomainEvent
 from skm.kernel.ids import EventId
 from skm.kernel.ports_uow import Isolation, RequestMeta
 
-__all__ = ["PostgresUnitOfWork", "PostgresUowFactory"]
+__all__ = ["PostgresUnitOfWork", "PostgresUowFactory", "ensure_in_transaction"]
+
+
+def ensure_in_transaction(conn: psycopg.Connection[Any]) -> None:
+    """Transition an idle autocommit=False connection into INTRANS before opening a savepoint."""
+    if conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+        conn.execute("SELECT 1")
+
 
 type PostgresRepoFactories = Mapping[type, Callable[[psycopg.Connection], object]]
 type _Phase = Literal["new", "open", "committed", "rolled_back", "closed"]
@@ -203,7 +210,7 @@ class PostgresUnitOfWork:
         events, explicit = len(self._events), len(self._explicit)
         try:
             # Ensure transaction() creates a savepoint even before the first repository call.
-            conn.execute("SELECT 1")
+            ensure_in_transaction(conn)
             with conn.transaction():
                 yield
         except BaseException as exc:

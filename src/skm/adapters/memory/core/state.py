@@ -134,6 +134,7 @@ class MemoryCoreState:
         default_factory=dict[UUID, dict[str, JsonObject]]
     )
     config_generation: int = 0
+    config_pending: bool = False
     clock: ClockRef = field(default_factory=ClockRef)
     # Set on the working copy of a readonly unit of work: repositories refuse to write.
     readonly: bool = False

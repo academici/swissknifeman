@@ -148,7 +148,8 @@ class MemoryMemoryRepository:
         created_after: datetime | None = None,
     ) -> Page[MemoryEntry]:
         limit = validate_page_limit(limit)
-        filters = f"memory:{scope_lock_key(scope)}:{include_expired}"
+        ca = created_after.isoformat() if created_after else None
+        filters = f"memory:{scope_lock_key(scope)}:{include_expired}:{ca}"
         when, row_id = start_after(after, filters)
         rows = [
             row
@@ -173,11 +174,13 @@ class MemoryMemoryRepository:
     def purge_older_than(self, *, before: datetime, batch: int) -> int:
         self._state.core.require_writable()
         candidates = sorted(
-            (row.state_changed_at, row.id)
+            (row.state_changed_at, str(row.id), row.id)
             for row in self._rows.values()
-            if row.state_changed_at is not None and row.state_changed_at < before
+            if row.state is not MemoryState.LIVE
+            and row.state_changed_at is not None
+            and row.state_changed_at < before
         )[:batch]
-        deleted = {row_id for _, row_id in candidates}
+        deleted = {row_id for _, _, row_id in candidates}
         for row_id in deleted:
             del self._rows[row_id]
         if deleted:

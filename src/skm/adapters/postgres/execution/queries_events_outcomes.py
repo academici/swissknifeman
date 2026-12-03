@@ -93,7 +93,7 @@ SELECT r.id
    AND p.purpose = 'standard'
    AND (%s::uuid IS NULL OR r.plan_id = %s::uuid)
    AND (%s::uuid IS NULL OR r.revision_id = %s::uuid)
- ORDER BY r.created_at DESC, r.id::text DESC
+ ORDER BY r.created_at DESC, r.id DESC
  LIMIT 1
 """
 # The run's own accounts and its tasks' accounts, each reached through the partial index of its scope.
@@ -148,8 +148,8 @@ SELECT e.*, a.run_id, COALESCE(t.display_key, '') AS task_display_key
   LEFT JOIN skm_execution.run_tasks t ON t.id = a.task_id
  WHERE e.host_id = %s
    AND (NOT %s OR e.state = 'discarded')
-   AND (%s::timestamptz IS NULL OR (e.created_at, e.id::text) > (%s::timestamptz, %s::text))
- ORDER BY e.created_at ASC, e.id::text ASC
+   AND (%s::timestamptz IS NULL OR (e.created_at, e.id) > (%s::timestamptz, %s::uuid))
+ ORDER BY e.created_at ASC, e.id ASC
  LIMIT %s
 """
 

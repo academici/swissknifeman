@@ -160,8 +160,8 @@ SELECT r.*,
   FROM skm_execution.runs r
  WHERE r.project_id = %s
    AND (%s::text[] IS NULL OR r.status = ANY(%s::text[]))
-   AND (%s::timestamptz IS NULL OR (r.created_at, r.id::text) < (%s::timestamptz, %s::text))
- ORDER BY r.created_at DESC, r.id::text DESC
+   AND (%s::timestamptz IS NULL OR (r.created_at, r.id) < (%s::timestamptz, %s::uuid))
+ ORDER BY r.created_at DESC, r.id DESC
  LIMIT %s
 """
 _BUNDLES_FOR_RUNS: Final = """
@@ -181,9 +181,15 @@ SELECT dr.*, da.id AS answer_id,
        LIMIT 1
   ) drec ON TRUE
  WHERE (%s::text[] IS NULL OR dr.kind = ANY(%s::text[]))
-   AND (dr.run_id = ANY(%s::uuid[]) OR r.project_id = ANY(%s::uuid[]))
-   AND (%s::timestamptz IS NULL OR (dr.created_at, dr.id::text) < (%s::timestamptz, %s::text))
- ORDER BY dr.created_at DESC, dr.id::text DESC
+   AND dr.run_id = ANY(
+       ARRAY(
+           SELECT unnest(%s::uuid[])
+           UNION
+           SELECT id FROM skm_execution.runs WHERE project_id = ANY(%s::uuid[])
+       )
+   )
+   AND (%s::timestamptz IS NULL OR (dr.created_at, dr.id) < (%s::timestamptz, %s::uuid))
+ ORDER BY dr.created_at DESC, dr.id DESC
  LIMIT %s
 """
 _TASKS_BY_IDS: Final = "SELECT * FROM skm_execution.run_tasks WHERE id = ANY(%s::uuid[])"

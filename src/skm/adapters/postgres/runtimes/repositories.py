@@ -493,6 +493,7 @@ def _snapshot_document(snapshot: WorkerModelSnapshot) -> str:
                     "host_id": str(item.host_id),
                     "runtime_id": item.runtime_id,
                     "version": item.version,
+                    "binary_locator": item.binary_locator,
                     "auth_state": item.auth_state.value,
                     "detected_at": item.detected_at.isoformat(),
                     "details": dict(item.details),
@@ -505,6 +506,7 @@ def _snapshot_document(snapshot: WorkerModelSnapshot) -> str:
                     "runtime_id": item.runtime_id,
                     "model_id": item.model_id,
                     "effort": item.effort.value,
+                    "observed_at": item.observed_at.isoformat(),
                     "expires_at": item.expires_at.isoformat(),
                 }
                 for item in snapshot.offers
@@ -518,7 +520,7 @@ def _snapshot_installation(item: JsonObject) -> RuntimeInstallation:
         HostId(UUID(cast("str", item["host_id"]))),
         cast("str", item["runtime_id"]),
         cast("str | None", item["version"]),
-        None,
+        cast("str | None", item.get("binary_locator")),
         AuthState(cast("str", item["auth_state"])),
         datetime.fromisoformat(cast("str", item["detected_at"])),
         cast("dict[str, str]", item["details"]),
@@ -598,7 +600,9 @@ class PostgresHostModelAvailabilityRepository:
                     cast("str", item["runtime_id"]),
                     cast("str", item["model_id"]),
                     Effort(cast("str", item["effort"])),
-                    observed,
+                    datetime.fromisoformat(cast("str", item["observed_at"]))
+                    if isinstance(item.get("observed_at"), str)
+                    else observed,
                     datetime.fromisoformat(cast("str", item["expires_at"])),
                 )
                 for item in cast("list[JsonObject]", data["offers"])

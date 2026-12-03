@@ -23,6 +23,7 @@ from skm.adapters.postgres.execution.mapping import (
     run,
 )
 from skm.adapters.postgres.jsonb import require_aware
+from skm.adapters.postgres.uow import ensure_in_transaction
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import Conflict
 from skm.kernel.ids import AttemptId, ProjectId, WorkspaceId
@@ -293,6 +294,7 @@ class PostgresAssignmentRepository:
                        AND a.environment_kind = ANY(%s::text[])
                      ORDER BY COALESCE(r.started_at, r.created_at) ASC,
                               a.priority ASC, a.available_at ASC, a.id ASC
+                     LIMIT 64
                     """,
                     (
                         ws_arr,
@@ -308,6 +310,7 @@ class PostgresAssignmentRepository:
                 candidates = cur.fetchall()
             for cand in candidates:
                 try:
+                    ensure_in_transaction(self._conn)
                     with self._conn.transaction():
                         return self._try_claim_candidate(
                             cand,
@@ -376,10 +379,10 @@ class PostgresAssignmentRepository:
                 cur.execute(
                     """
                     SELECT l.*, a.state AS asg_state, clock_timestamp() AS db_now
-                      FROM skm_execution.assignment_leases l
-                      JOIN skm_execution.assignments a ON a.id = l.assignment_id
-                     WHERE l.assignment_id = %s
-                       FOR UPDATE OF l, a
+                      FROM skm_execution.assignments a
+                      JOIN skm_execution.assignment_leases l ON l.assignment_id = a.id
+                     WHERE a.id = %s
+                       FOR UPDATE OF a, l
                     """,
                     (UUID(str(lease.assignment_id)),),
                 )

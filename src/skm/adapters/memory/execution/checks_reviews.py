@@ -330,9 +330,10 @@ class MemoryAcceptanceRepository:
         task = self._state.tasks.get(decision.task_id)
         if task is None or (task.run_id, task.workspace_id) != (decision.run_id, decision.workspace_id):
             raise invalid_ref("fk_acceptance_decisions__run_tasks", task_id=str(decision.task_id))
-        att = self._state.attempts.get(decision.attempt_id)
-        if att is None or (att.run_id, att.task_id) != (decision.run_id, decision.task_id):
-            raise invalid_ref("fk_acceptance_decisions__attempts", attempt_id=str(decision.attempt_id))
+        if UUID(str(decision.attempt_id)) != UUID(int=0):
+            att = self._state.attempts.get(decision.attempt_id)
+            if att is None or (att.run_id, att.task_id) != (decision.run_id, decision.task_id):
+                raise invalid_ref("fk_acceptance_decisions__attempts", attempt_id=str(decision.attempt_id))
         if decision.output_id is not None:
             out = self._state.outputs.get(decision.output_id)
             if out is None or out.attempt_id != decision.attempt_id:

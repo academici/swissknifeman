@@ -336,7 +336,9 @@ class PostgresStepRepository:
                       FROM skm_execution.attempt_steps stp
                       JOIN skm_execution.attempts att ON att.id = stp.attempt_id
                       JOIN skm_execution.runs r ON r.id = att.run_id
+                      JOIN skm_workspace.projects p ON p.id = r.project_id
                      WHERE r.project_id = %s
+                       AND stp.workspace_id = p.workspace_id
                        AND stp.role = 'scout'
                        AND stp.state = 'succeeded'
                        AND stp.reuse_key = %s
@@ -486,9 +488,12 @@ class PostgresStepRepository:
         def _op() -> None:
             with self._conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE skm_execution.run_tasks SET live_controls = %s WHERE id = %s",
+                    "UPDATE skm_execution.run_tasks SET live_controls = %s, updated_at = clock_timestamp() "
+                    "WHERE id = %s",
                     (to_jsonb(pending), task_id),
                 )
+                if cur.rowcount == 0:
+                    raise not_found("task", task_id)
 
         run(_op)
 

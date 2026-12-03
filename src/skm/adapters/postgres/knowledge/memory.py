@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Final, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -40,9 +40,9 @@ WHERE id = %s AND row_version = %s
 """
 _SCOPE: Final = """
 scope_kind = %(scope_kind)s
-AND scope_id IS NOT DISTINCT FROM %(scope_id)s::uuid
-AND namespace IS NOT DISTINCT FROM %(namespace)s::text
-AND workspace_id IS NOT DISTINCT FROM %(workspace)s::uuid
+AND ((scope_id = %(scope_id)s::uuid) OR (%(scope_id)s::uuid IS NULL AND scope_id IS NULL))
+AND ((namespace = %(namespace)s::text) OR (%(namespace)s::text IS NULL AND namespace IS NULL))
+AND ((workspace_id = %(workspace)s::uuid) OR (%(workspace)s::uuid IS NULL AND workspace_id IS NULL))
 """
 _LIVE: Final = """
 state = 'live' AND expires_at > %(now)s::timestamptz
@@ -182,7 +182,7 @@ class PostgresMemoryRepository:
         created_after: datetime | None = None,
     ) -> Iterator[MemoryEntry]:
         params = dict(_scope_params(scope), now=now, query=query, created_after=created_after)
-        with self._conn.cursor(name="knowledge_memory_search") as cursor:
+        with self._conn.cursor(name=f"knowledge_memory_search_{uuid4().hex}") as cursor:
             run(lambda: cursor.execute(_SEARCH, params))
             while rows := run(lambda: cursor.fetchmany(100)):
                 yield from map(memory_from_row, rows)
@@ -198,7 +198,8 @@ class PostgresMemoryRepository:
         created_after: datetime | None = None,
     ) -> Page[MemoryEntry]:
         limit = validate_page_limit(limit)
-        filters = f"memory:{scope_lock_key(scope)}:{include_expired}"
+        ca = created_after.isoformat() if created_after else None
+        filters = f"memory:{scope_lock_key(scope)}:{include_expired}:{ca}"
         when, row_id = start_after(after, filters)
         params = dict(
             _scope_params(scope),

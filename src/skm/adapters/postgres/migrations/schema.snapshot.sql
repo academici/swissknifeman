@@ -4059,6 +4059,8 @@ CREATE INDEX ix_access_grants__reason_ref_active ON skm_artifacts.access_grants 
 
 CREATE INDEX ix_file_versions__blob_id ON skm_artifacts.file_versions USING btree (blob_id);
 
+CREATE INDEX ix_files__workspace_created_at_id ON skm_artifacts.files USING btree (workspace_id, created_at DESC, id DESC);
+
 CREATE INDEX ix_files__workspace_id_project_id_created_at ON skm_artifacts.files USING btree (workspace_id, project_id, created_at DESC, id);
 
 CREATE INDEX ix_staged_blobs__backend_id_storage_key ON skm_artifacts.staged_blobs USING btree (backend_id, storage_key);
@@ -4077,6 +4079,8 @@ CREATE INDEX ix_context_manifests__workspace_id_plan_id_created_at ON skm_contex
 
 CREATE INDEX ix_external_sources__project_id_origin ON skm_context.external_sources USING btree (workspace_id, project_id, origin);
 
+CREATE INDEX ix_external_sources__workspace_project_id ON skm_context.external_sources USING btree (workspace_id, project_id, id);
+
 CREATE INDEX ix_research_queries__cache ON skm_context.research_queries USING btree (workspace_id, project_id, cache_key, retrieved_at DESC) WHERE (status <> 'error'::text);
 
 CREATE INDEX ix_research_queries__step_ref ON skm_context.research_queries USING btree (step_ref) WHERE (step_ref IS NOT NULL);
@@ -4094,6 +4098,10 @@ CREATE INDEX ix_domain_events__event_type_recorded_at ON skm_core.domain_events 
 CREATE INDEX ix_domain_events__stream_id ON skm_core.domain_events USING btree (stream_id);
 
 CREATE INDEX ix_idempotency_receipts__expires_at ON skm_core.idempotency_receipts USING btree (expires_at);
+
+CREATE INDEX ix_outbox__claim_due ON skm_core.outbox USING btree (destination COLLATE "C", available_at, id) WHERE (state = ANY (ARRAY['pending'::text, 'failed'::text]));
+
+CREATE INDEX ix_outbox__dead_id_text ON skm_core.outbox USING btree (((id)::text)) WHERE (state = 'dead'::text);
 
 CREATE INDEX ix_outbox__dead_notification_due ON skm_core.outbox USING btree (available_at, id) WHERE ((state = 'dead'::text) AND (dead_notified_at IS NULL));
 
@@ -4115,9 +4123,13 @@ CREATE INDEX ix_acceptance_decisions__task_id_decided_at ON skm_execution.accept
 
 CREATE INDEX ix_assignment_leases__expires_at ON skm_execution.assignment_leases USING btree (expires_at);
 
+CREATE INDEX ix_assignments__available_at_id ON skm_execution.assignments USING btree (available_at, id) WHERE (state = 'available'::text);
+
 CREATE INDEX ix_assignments__claim ON skm_execution.assignments USING btree (priority, available_at, id) WHERE (state = 'available'::text);
 
 CREATE INDEX ix_assignments__run_id_state ON skm_execution.assignments USING btree (run_id, state);
+
+CREATE INDEX ix_assignments__workspace_available ON skm_execution.assignments USING btree (workspace_id, available_at, priority, id) WHERE (state = 'available'::text);
 
 CREATE INDEX ix_attempt_file_bindings__file_version_id ON skm_execution.attempt_file_bindings USING btree (file_version_id);
 
@@ -4139,11 +4151,13 @@ CREATE INDEX ix_attempts__host_id_state ON skm_execution.attempts USING btree (h
 
 CREATE INDEX ix_attempts__run_id_state ON skm_execution.attempts USING btree (run_id, state);
 
-CREATE INDEX ix_autopilot_states__active ON skm_execution.autopilot_states USING btree (state) WHERE (state = ANY (ARRAY['running'::text, 'paused'::text, 'draining'::text]));
+CREATE INDEX ix_autopilot_states__active ON skm_execution.autopilot_states USING btree (updated_at, project_id) WHERE (state = ANY (ARRAY['running'::text, 'paused'::text, 'draining'::text]));
 
 CREATE INDEX ix_autopilot_states__emergency ON skm_execution.autopilot_states USING btree (project_id) WHERE emergency;
 
 CREATE INDEX ix_budget_reservations__run_id_state ON skm_execution.budget_reservations USING btree (run_id, state);
+
+CREATE INDEX ix_budget_reservations__step_id_reserved ON skm_execution.budget_reservations USING btree (step_id, created_at, id) WHERE ((state = 'reserved'::text) AND (step_id IS NOT NULL));
 
 CREATE INDEX ix_check_executions__fingerprint_check_spec_id_passed ON skm_execution.check_executions USING btree (fingerprint, check_spec_id) WHERE ((state = 'passed'::text) AND (reused_from_id IS NULL));
 
@@ -4155,6 +4169,8 @@ CREATE INDEX ix_decision_records__request_id_created_at ON skm_execution.decisio
 
 CREATE INDEX ix_decision_requests__deadline_at_open ON skm_execution.decision_requests USING btree (deadline_at) WHERE ((state = 'open'::text) AND (deadline_at IS NOT NULL));
 
+CREATE INDEX ix_decision_requests__run_id_created_at_id ON skm_execution.decision_requests USING btree (run_id, created_at DESC, id DESC);
+
 CREATE INDEX ix_decision_requests__run_id_state ON skm_execution.decision_requests USING btree (run_id, state);
 
 CREATE INDEX ix_decision_requests__task_id_open ON skm_execution.decision_requests USING btree (task_id) WHERE (state = 'open'::text);
@@ -4165,7 +4181,11 @@ CREATE INDEX ix_deviation_acceptances__task_id ON skm_execution.deviation_accept
 
 CREATE INDEX ix_execution_environments__existing_checkout_live ON skm_execution.execution_environments USING btree (attempt_id) WHERE ((kind = 'existing_checkout'::text) AND (state = ANY (ARRAY['preparing'::text, 'ready'::text])));
 
+CREATE INDEX ix_execution_environments__host_id_created_at_id ON skm_execution.execution_environments USING btree (host_id, created_at, id);
+
 CREATE INDEX ix_execution_environments__host_id_state ON skm_execution.execution_environments USING btree (host_id, state, created_at);
+
+CREATE INDEX ix_execution_environments__removable ON skm_execution.execution_environments USING btree (host_id, COALESCE(discarded_at, created_at), id) WHERE (state = 'discarded'::text);
 
 CREATE INDEX ix_external_effects__attempt_id ON skm_execution.external_effects USING btree (attempt_id);
 
@@ -4173,7 +4193,13 @@ CREATE INDEX ix_external_effects__unresolved ON skm_execution.external_effects U
 
 CREATE INDEX ix_finding_resolutions__finding_id ON skm_execution.finding_resolutions USING btree (finding_id);
 
+CREATE INDEX ix_incident_gates__task_id_created_at ON skm_execution.incident_gates USING btree (task_id, created_at, id);
+
+CREATE INDEX ix_integration_slots__holder_attempt_id ON skm_execution.integration_slots USING btree (holder_attempt_id) WHERE (holder_attempt_id IS NOT NULL);
+
 CREATE INDEX ix_readiness_reports__revision_id_created_at ON skm_execution.readiness_reports USING btree (revision_id, created_at DESC);
+
+CREATE INDEX ix_result_carry_forwards__target_run_id_created_at ON skm_execution.result_carry_forwards USING btree (target_run_id, created_at, id);
 
 CREATE INDEX ix_review_findings__task_id_finding_key_created_at ON skm_execution.review_findings USING btree (task_id, finding_key, created_at DESC);
 
@@ -4197,11 +4223,17 @@ CREATE INDEX ix_run_tasks__spec_entity_id ON skm_execution.run_tasks USING btree
 
 CREATE INDEX ix_run_tasks__workspace_id_blocking_code ON skm_execution.run_tasks USING btree (workspace_id, blocking_code) WHERE (blocking_code IS NOT NULL);
 
+CREATE INDEX ix_runs__active_created_at_id ON skm_execution.runs USING btree (created_at, id) WHERE (status <> ALL (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
 CREATE INDEX ix_runs__plan_id_created_at ON skm_execution.runs USING btree (plan_id, created_at DESC);
+
+CREATE INDEX ix_runs__project_id_created_at_id ON skm_execution.runs USING btree (project_id, created_at DESC, id DESC);
 
 CREATE INDEX ix_runs__project_id_status_created_at ON skm_execution.runs USING btree (project_id, status, created_at DESC, id DESC);
 
 CREATE INDEX ix_runs__queued ON skm_execution.runs USING btree (project_id, created_at) WHERE queued;
+
+CREATE INDEX ix_runs__revision_id_active_audit ON skm_execution.runs USING btree (revision_id) WHERE ((kind = 'readiness_audit'::text) AND (status <> ALL (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])));
 
 CREATE INDEX ix_runs__status_active ON skm_execution.runs USING btree (status, id) WHERE (status = ANY (ARRAY['running'::text, 'waiting'::text]));
 
@@ -4227,7 +4259,13 @@ CREATE UNIQUE INDEX uq_run_recoveries__stage_record_id_open ON skm_execution.run
 
 CREATE UNIQUE INDEX uq_runs__review_request_id ON skm_execution.runs USING btree (review_request_id) WHERE (review_request_id IS NOT NULL);
 
+CREATE INDEX ix_vault_notes__pending_cutoff ON skm_exports.vault_notes USING btree (COALESCE(requeued_at, created_at), id) WHERE (state = 'pending'::text);
+
+CREATE INDEX ix_vault_notes__project_id_created_at ON skm_exports.vault_notes USING btree (project_id, created_at, id);
+
 CREATE INDEX ix_vault_notes__project_id_pending_since ON skm_exports.vault_notes USING btree (project_id, COALESCE(requeued_at, created_at)) WHERE (state = 'pending'::text);
+
+CREATE INDEX ix_vault_notes__purge_cutoff ON skm_exports.vault_notes USING btree (COALESCE(requeued_at, created_at), id) WHERE (state = ANY (ARRAY['written'::text, 'expired'::text, 'dropped'::text]));
 
 CREATE INDEX ix_pack_versions__pack_id_semver ON skm_extensions.pack_versions USING btree (pack_id, version_major DESC, version_minor DESC, version_patch DESC, ((prerelease IS NULL)) DESC, prerelease DESC);
 
@@ -4253,15 +4291,23 @@ CREATE INDEX ix_graph_indexes__latest ON skm_knowledge.graph_indexes USING btree
 
 CREATE INDEX ix_graph_nodes__source_repository ON skm_knowledge.graph_nodes USING btree (workspace_id, source, repository_id);
 
+CREATE INDEX ix_lessons__scope_state_updated ON skm_knowledge.lessons USING btree (scope_id, state, updated_at DESC, id DESC);
+
+CREATE INDEX ix_lessons__supersedes_id ON skm_knowledge.lessons USING btree (supersedes_id) WHERE (supersedes_id IS NOT NULL);
+
 CREATE INDEX ix_lessons__workspace_scope_state ON skm_knowledge.lessons USING btree (workspace_id, scope_id, state, updated_at, id);
 
 CREATE INDEX ix_memory_entries__body_fts ON skm_knowledge.memory_entries USING gin (to_tsvector('simple'::regconfig, body));
 
 CREATE INDEX ix_memory_entries__expires_at_live ON skm_knowledge.memory_entries USING btree (expires_at) WHERE (state = 'live'::text);
 
+CREATE INDEX ix_memory_entries__scope_created_at ON skm_knowledge.memory_entries USING btree (scope_kind, scope_id, created_at DESC, id DESC);
+
 CREATE INDEX ix_memory_entries__scope_live ON skm_knowledge.memory_entries USING btree (scope_kind, scope_id, namespace, workspace_id, expires_at) WHERE (state = 'live'::text);
 
 CREATE INDEX ix_memory_entries__state_changed_at ON skm_knowledge.memory_entries USING btree (state_changed_at) WHERE (state <> 'live'::text);
+
+CREATE INDEX ix_memory_entries__supersedes_id ON skm_knowledge.memory_entries USING btree (supersedes_id) WHERE (supersedes_id IS NOT NULL);
 
 CREATE UNIQUE INDEX uq_memory_entries__live_handoff ON skm_knowledge.memory_entries USING btree (scope_kind, scope_id, namespace, workspace_id) NULLS NOT DISTINCT WHERE ((state = 'live'::text) AND (kind = 'active_handoff'::text));
 
@@ -4269,11 +4315,17 @@ CREATE INDEX ix_activity_records__project_id_observed_at ON skm_learning.activit
 
 CREATE INDEX ix_activity_records__scope_id_observed_at ON skm_learning.activity_records USING btree (scope_id, observed_at DESC, id);
 
+CREATE INDEX ix_candidate_proposals__source_candidate_id ON skm_learning.candidate_proposals USING btree (source_candidate_id) WHERE (source_candidate_id IS NOT NULL);
+
 CREATE INDEX ix_candidate_proposals__target_observed ON skm_learning.candidate_proposals USING btree (candidate_id, observed_at DESC, source_key DESC, fingerprint DESC);
 
 CREATE INDEX ix_candidate_reviews__candidate_id_created_at ON skm_learning.candidate_reviews USING btree (candidate_id, created_at);
 
+CREATE INDEX ix_candidate_reviews__proposal_id ON skm_learning.candidate_reviews USING btree (proposal_id) WHERE (proposal_id IS NOT NULL);
+
 CREATE INDEX ix_candidates__scope_state_updated ON skm_learning.candidates USING btree (scope_id, state, updated_at DESC, id);
+
+CREATE INDEX ix_candidates__scope_updated_at_id ON skm_learning.candidates USING btree (scope_id, updated_at DESC, id DESC);
 
 CREATE INDEX ix_candidates__workspace_id_id ON skm_learning.candidates USING btree (workspace_id, id);
 
@@ -4291,6 +4343,8 @@ CREATE INDEX ix_entity_requirement_links__revision_id_requirement_id ON skm_plan
 
 CREATE INDEX ix_item_specs__revision_id_phase_id_position ON skm_planning.item_specs USING btree (revision_id, phase_id, "position", item_id);
 
+CREATE INDEX ix_material_bindings__revision_id_entity_id ON skm_planning.material_bindings USING btree (revision_id, entity_id);
+
 CREATE INDEX ix_plan_aliases__plan_id ON skm_planning.plan_aliases USING btree (plan_id);
 
 CREATE INDEX ix_plan_design_brief_rag__version ON skm_planning.plan_design_brief_rag_bindings USING btree (workspace_id, file_version_id);
@@ -4300,6 +4354,8 @@ CREATE INDEX ix_plan_drafts__plan_id_state ON skm_planning.plan_drafts USING btr
 CREATE INDEX ix_plan_relations__target_plan_id ON skm_planning.plan_relations USING btree (target_plan_id) WHERE (target_plan_id IS NOT NULL);
 
 CREATE INDEX ix_plans__workspace_id_project_id_lifecycle_state_updated_at_id ON skm_planning.plans USING btree (workspace_id, project_id, lifecycle_state, updated_at DESC, id DESC);
+
+CREATE INDEX ix_plans__workspace_project_updated_at_id ON skm_planning.plans USING btree (workspace_id, project_id, updated_at DESC, id DESC) WHERE (purpose = 'standard'::text);
 
 CREATE INDEX ix_revision_file_bindings__file_version_id ON skm_planning.revision_file_bindings USING btree (file_version_id);
 
@@ -4344,6 +4400,8 @@ CREATE UNIQUE INDEX uq_capability_verifications__record ON skm_runtimes.capabili
 CREATE INDEX ix_project_repositories__repository_id ON skm_workspace.project_repositories USING btree (repository_id);
 
 CREATE INDEX ix_projects__workspace_id_state ON skm_workspace.projects USING btree (workspace_id, state);
+
+CREATE INDEX ix_workers__live_heartbeat_due ON skm_workspace.workers USING btree (COALESCE(last_heartbeat_at, registered_at), id) WHERE (state = ANY (ARRAY['online'::text, 'draining'::text]));
 
 CREATE INDEX ix_workers__state_last_heartbeat_at ON skm_workspace.workers USING btree (state, last_heartbeat_at);
 

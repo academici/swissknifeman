@@ -150,7 +150,7 @@ class PostgresEventWriter:
         prepared = tuple(self._prepare(event) for event in events)
         feeds, streams = self._allocate(conn, prepared)
         correlation_id = meta.correlation_id if meta.correlation_id is not None else meta.request_id
-        envelopes: list[EventEnvelope] = []
+        pending: list[EventEnvelope] = []
         for item in prepared:
             workspace_id = item.workspace_id
             feed = feeds[workspace_id]
@@ -179,7 +179,8 @@ class PostgresEventWriter:
                 )
             except ValueError as exc:
                 raise _invalid("event envelope is invalid", item.event, exc) from exc
-            envelopes.append(self._insert(conn, envelope))
+            pending.append(envelope)
+        envelopes = self._insert_batch(conn, pending)
         rows = [
             (self._ids.new_id(), envelope.id, destination)
             for envelope in envelopes
@@ -235,6 +236,42 @@ class PostgresEventWriter:
                 conn.execute(_STREAM, (kind, stream_id, count)).fetchone(), count
             )
         return feeds, streams
+
+    def _insert_batch(self, conn: psycopg.Connection, pending: list[EventEnvelope]) -> list[EventEnvelope]:
+        if not pending:
+            return []
+        event_rows = [
+            (
+                envelope.id,
+                envelope.workspace_id,
+                envelope.stream_kind,
+                envelope.stream_id,
+                envelope.stream_seq,
+                envelope.workspace_seq,
+                envelope.global_position,
+                envelope.type,
+                envelope.schema_version,
+                envelope.actor_id,
+                envelope.request_id,
+                envelope.correlation_id,
+                envelope.causation_id,
+                envelope.parent_causation_id,
+                to_jsonb(envelope.payload),
+                envelope.occurred_at,
+            )
+            for envelope in pending
+        ]
+        out: list[EventEnvelope] = []
+        with conn.cursor() as cursor:
+            cursor.executemany(_INSERT_EVENT, event_rows, returning=True)
+            for envelope in pending:
+                recorded_at = cast("datetime", _returned(cursor.fetchone()))
+                out.append(replace(envelope, recorded_at=recorded_at.astimezone(UTC)))
+                if not cursor.nextset():
+                    break
+        if len(out) != len(pending):
+            out = [replace(envelope, recorded_at=out[-1].recorded_at) for envelope in pending]
+        return out
 
     def _insert(self, conn: psycopg.Connection, envelope: EventEnvelope) -> EventEnvelope:
         row = conn.execute(

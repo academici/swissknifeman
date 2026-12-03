@@ -13,6 +13,7 @@ from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 
 from skm.adapters.postgres.config_store import dumps_value, jsonb_value, loads_value
+from skm.adapters.postgres.connection import PgSettings, configure_session
 from skm.adapters.postgres.errors import translate_pg_error
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import Conflict, InternalError, NotFound, ValidationFailed
@@ -111,6 +112,7 @@ class PostgresMachineStore(MachineStore):
     def _connection(self) -> Generator[psycopg.Connection[tuple[object, ...]]]:
         try:
             with psycopg.connect(self._dsn, connect_timeout=5) as connection:
+                configure_session(connection, PgSettings(dsn=self._dsn, application_name="skm-machine"))
                 yield connection
         except psycopg.Error as exc:
             raise translate_pg_error(exc) from exc

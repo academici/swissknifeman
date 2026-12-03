@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 
 from skm.adapters.postgres.errors import translate_pg_error
 from skm.adapters.postgres.jsonb import to_jsonb
+from skm.adapters.postgres.uow import ensure_in_transaction
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import Conflict, NotFound
 from skm.kernel.ids import ProjectId, WorkspaceId
@@ -79,6 +80,7 @@ class PostgresResearchRepository:
 
     def add_results(self, results: Sequence[JsonObject]) -> None:
         try:
+            ensure_in_transaction(self._conn)
             with self._conn.transaction():
                 for result in results:
                     raw = cast("dict[str, Any]", result)
@@ -140,32 +142,31 @@ class PostgresResearchRepository:
                     datetime.fromisoformat(raw["created_at"]),
                 ),
             )
-            for ordinal, doc in enumerate(raw["documents"]):
-                cur.execute(
-                    _INSERT_DOC,
-                    (
-                        UUID(doc["document_id"]),
-                        UUID(raw["workspace_id"]),
-                        UUID(raw["project_id"]),
-                        UUID(raw["query_id"]),
-                        ordinal,
-                        doc["origin"],
-                        doc["url"],
-                        doc["title"],
-                        datetime.fromisoformat(doc["retrieved_at"]),
-                        doc["content_digest"],
-                        None,
-                        to_jsonb(doc["locator"]),
-                        doc["excerpt"],
-                        doc["trust_class"],
-                        doc["classification"],
-                        to_jsonb(doc["provenance"]),
-                        UUID(doc["captured_file_version_id"])
-                        if doc.get("captured_file_version_id")
-                        else None,
-                        datetime.fromisoformat(raw["created_at"]),
-                    ),
+            doc_rows = [
+                (
+                    UUID(doc["document_id"]),
+                    UUID(raw["workspace_id"]),
+                    UUID(raw["project_id"]),
+                    UUID(raw["query_id"]),
+                    ordinal,
+                    doc["origin"],
+                    doc["url"],
+                    doc["title"],
+                    datetime.fromisoformat(doc["retrieved_at"]),
+                    doc["content_digest"],
+                    None,
+                    to_jsonb(doc["locator"]),
+                    doc["excerpt"],
+                    doc["trust_class"],
+                    doc["classification"],
+                    to_jsonb(doc["provenance"]),
+                    UUID(doc["captured_file_version_id"]) if doc.get("captured_file_version_id") else None,
+                    datetime.fromisoformat(raw["created_at"]),
                 )
+                for ordinal, doc in enumerate(raw["documents"])
+            ]
+            if doc_rows:
+                cur.executemany(_INSERT_DOC, doc_rows)
 
     def get(self, query_id: str) -> JsonObject:
         try:
@@ -243,13 +244,56 @@ class PostgresResearchRepository:
         )
 
     def results_for_step(self, step_ref: str) -> tuple[JsonObject, ...]:
-        with self._conn.cursor() as cur:
+        with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT id FROM skm_context.research_queries WHERE step_ref=%s ORDER BY retrieved_at,id",
+                "SELECT * FROM skm_context.research_queries WHERE step_ref=%s ORDER BY retrieved_at,id",
                 (step_ref,),
             )
-            ids = [str(row[0]) for row in cur.fetchall()]
-        return tuple(self.get(qid) for qid in ids)
+            qrows = cur.fetchall()
+            if not qrows:
+                return ()
+            qids = [r["id"] for r in qrows]
+            cur.execute(
+                "SELECT * FROM skm_context.external_sources WHERE query_id = ANY(%s::uuid[]) "
+                "ORDER BY query_id, ordinal",
+                (qids,),
+            )
+            docs_by_query: dict[UUID, list[JsonObject]] = {}
+            for drow in cur.fetchall():
+                docs_by_query.setdefault(drow["query_id"], []).append(_document(drow))
+        return tuple(
+            {
+                "query_id": str(row["id"]),
+                "workspace_id": str(row["workspace_id"]),
+                "project_id": str(row["project_id"]),
+                "step_ref": row["step_ref"],
+                "requested_by": str(row["requested_by"]),
+                "source_id": row["source_id"],
+                "kind": row["source_kind"],
+                "tier": row["tier"],
+                "query_text": row["query_text"],
+                "query_digest": row["query_digest"],
+                "depth": row["depth"],
+                "max_documents": row["max_documents"],
+                "cache_key": row["cache_key"],
+                "source_config_digest": row["source_config_digest"],
+                "status": row["status"],
+                "error": {"code": row["error_code"], "message": row["error_message"]}
+                if row["error_code"]
+                else None,
+                "documents": cast("list[JsonValue]", docs_by_query.get(row["id"], [])),
+                "citations": row["citations"],
+                "claims": row["claims"],
+                "limitations": row["limitations"],
+                "usage": row["usage"],
+                "usage_complete": row["usage_complete"],
+                "retrieved_at": row["retrieved_at"].isoformat(),
+                "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
+                "cache_status": "miss" if row["expires_at"] else "bypass",
+                "created_at": row["created_at"].isoformat(),
+            }
+            for row in qrows
+        )
 
     def list_documents(
         self,

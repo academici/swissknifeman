@@ -43,13 +43,13 @@ host access to repository/control-plane APIs.
 | `policy` | Permission narrowing, intents, approvals and decision audit | `access`, `workspace` | No | `skm_policy` |
 | `extensions` | Packs, resource versions and provenance | `access`, `workspace`, `policy` | No | `skm_extensions` |
 | `runtimes` | Runtime/model catalogs, sessions, capabilities and usage | `access`, `workspace`, `extensions` | No | `skm_runtimes` |
-| `planning` | Plans, drafts, immutable revisions and typed specifications | `access`, `workspace`, `artifacts`, `extensions` | No | `skm_planning` |
+| `planning` | Plans, drafts, immutable revisions and typed specifications | `access`, `workspace`, `artifacts`, `extensions`, `runtimes` | No | `skm_planning` |
 | `context` | Two-phase manifests, block selection, budgets and research | `access`, `workspace`, `planning`, `extensions`, `artifacts` | No | `skm_context` |
 | `execution` | Runs, tasks, attempts, stages, checks, reviews and acceptance | `access`, `workspace`, `artifacts`, `extensions`, `policy`, `runtimes`, `planning`, `context` | No | `skm_execution` |
 | `integrations` | Client projections, ownership, drift and doctor | `workspace`, `artifacts`, `extensions`, `policy`, `runtimes` | No | `skm_integrations` |
 | `knowledge` | Ephemeral memory, durable lessons and code graph | `access`, `workspace` | Yes | `skm_knowledge` |
 | `learning` | Activity, lesson candidates, confidence and human promotion | `access`, `workspace`, `runtimes`, `execution`, `knowledge` | Yes | `skm_learning` |
-| `exports` | Derived Markdown and vault notes | `workspace`, `planning`, `execution` | Yes | `skm_exports` |
+| `exports` | Derived Markdown and vault notes | `access`, `workspace`, `planning`, `execution` | Yes | `skm_exports` |
 
 The column lists each module's actual `MODULE.depends_on`, checked by the architecture tests
 (the [codebase map](CODEBASE-MAP.md) keeps the machine-readable copy).

@@ -19,9 +19,9 @@ P07.03.a реализует чистые правила execution, а не bus h
 | `execution.accept_deviation` | `deviation.accept` | run задачи |
 | `execution.answer_decision_request` | `inbox.answer` | run decision request |
 
-Их будущие handlers принадлежат `src/skm/modules/execution/application/commands/`; текущие
-`application/registry.py` и `module.py` не регистрируют команды execution. Поэтому доменные тесты
-не являются проверкой действующего permission enforcement. Approval intent отвечает только
+Их handlers принадлежат `src/skm/modules/execution/application/commands/` и зарегистрированы в
+`application/registry.py` и `module.py`. Чистые доменные тесты не подменяют проверку действующего
+permission enforcement на уровне bus/application. Approval intent отвечает только
 `policy.approve_intent`; `accept_deviation` из ответа дополнительно требует `deviation.accept`,
 а `raise_budget` — `run.control`. Эти проверки остаются ответственностью команды-владельца.
 
@@ -100,17 +100,17 @@ Runtime-реэкспорты `StageRequest`/`StageOutcome` (execution §13), `St
 | `access` | — | | `skm_access` | `access` | P00.04.b | P04.02.a, P04.02.c |
 | `settings` | — | | `skm_config` | — | P00.04.b | P02.07.a, P02.07.b |
 | `workspace` | `access` | | `skm_workspace` | `workspace` | P00.04.b | P04.04.a, P04.06 |
-| `artifacts` | `workspace` | | `skm_artifacts` | `artifacts` | P00.04.b | P06.01.a, P06.03.a, P06.03.c, P06.04.a |
+| `artifacts` | `access`, `workspace` | | `skm_artifacts` | `artifacts` | P00.04.b | P06.01.a, P06.03.a, P06.03.c, P06.04.a |
 | `policy` | `access`, `workspace` | | `skm_policy` | `policy` | P00.04.c | P07.01.a, P07.01.b, P10.05.a |
-| `extensions` | `workspace`, `policy` | | `skm_extensions` | `extensions` | P00.04.c | P09.01.a |
-| `runtimes` | `workspace`, `extensions` | | `skm_runtimes` | `runtimes` | P00.04.c | P08.01.a, P08.01.b, P08.11 |
-| `planning` | `workspace`, `artifacts`, `extensions` | | `skm_planning` | `planning` | P00.04.c | P05.04.a, P05.10, P06.04.b |
-| `context` | `planning`, `extensions`, `artifacts` | | `skm_context` | `context` | P00.04.d | P09.04.a, P09.04.d, P09.09.a |
+| `extensions` | `access`, `workspace`, `policy` | | `skm_extensions` | `extensions` | P00.04.c | P09.01.a |
+| `runtimes` | `access`, `workspace`, `extensions` | | `skm_runtimes` | `runtimes` | P00.04.c | P08.01.a, P08.01.b, P08.11 |
+| `planning` | `access`, `workspace`, `artifacts`, `extensions`, `runtimes` | | `skm_planning` | `planning` | P00.04.c | P05.04.a, P05.10, P06.04.b |
+| `context` | `access`, `workspace`, `planning`, `extensions`, `artifacts` | | `skm_context` | `context` | P00.04.d | P09.04.a, P09.04.d, P09.09.a |
 | `execution` | `access`, `workspace`, `artifacts`, `extensions`, `policy`, `runtimes`, `planning`, `context` | | `skm_execution` | `execution`, `budgets`, `worker`, `checks` | P00.04.d | P07.05.a, P07.05.c, P07.08.a |
 | `integrations` | `workspace`, `artifacts`, `extensions`, `policy`, `runtimes` | | `skm_integrations` | `integrations`, `hooks` | P00.04.e | P10.01.b |
-| `knowledge` | `workspace` | ✓ | `skm_knowledge` | `knowledge` | P00.04.e | P13.01.b, P13.03.b |
-| `learning` | `workspace`, `runtimes`, `execution`, `knowledge` | ✓ | `skm_learning` | `learning` | P00.04.e | P13.03.b, P13.03.c |
-| `exports` | `workspace`, `planning`, `execution` | ✓ | `skm_exports` | `exports` | P00.04.e | P13.04.a |
+| `knowledge` | `access`, `workspace` | ✓ | `skm_knowledge` | `knowledge` | P00.04.e | P13.01.b, P13.03.b |
+| `learning` | `access`, `workspace`, `runtimes`, `execution`, `knowledge` | ✓ | `skm_learning` | `learning` | P00.04.e | P13.03.b, P13.03.c |
+| `exports` | `access`, `workspace`, `planning`, `execution` | ✓ | `skm_exports` | `exports` | P00.04.e | P13.04.a |
 
 Псевдомодуль `platform` (kernel-platform §5.6) не входит в каталог: `PLATFORM_MANIFEST` в
 `bootstrap/platform_module.py` (P00.04.b, P03.01.b, P03.05, P15.01.a) всегда включён, владеет секциями

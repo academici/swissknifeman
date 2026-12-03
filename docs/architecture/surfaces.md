@@ -64,5 +64,5 @@ source-pinned with bounded reads and exact replacement; publication rechecks the
 prepared candidate digest and authority (E52). Health separates liveness from
 readiness. Only local `skm db migrate` applies migrations (E34); API startup does
 not silently migrate server state. `tools/gen.py` generates the
-[CLI](../reference/cli.md), [configuration](../reference/config.md), [error](../reference/errors.md)
-and [event](../reference/events.md) references; an API reference arrives with its generator.
+[API](../reference/api.md), [CLI](../reference/cli.md), [configuration](../reference/config.md),
+[error](../reference/errors.md) and [event](../reference/events.md) references.

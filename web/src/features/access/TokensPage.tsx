@@ -166,7 +166,7 @@ function ActiveTokens() {
     setFailure(undefined);
     try {
       const { data } = await transport.request<RotateTokenResult>(
-        "POST", `/api/v1/tokens/${segment(rotateTarget.token_id)}/rotate`, { body: {}, idempotencyKey: newKey() },
+        "POST", `/api/v1/tokens/${segment(rotateTarget.token_id)}/rotate`, { body: {} },
       );
       setRotateTarget(undefined);
       setRotated(data);

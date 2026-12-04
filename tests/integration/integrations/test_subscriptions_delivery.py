@@ -345,16 +345,23 @@ def test_host_parallel_limit_is_enforced_for_actual_processes(tmp_path: Path) ->
 with open('counts','a+') as f:
     fcntl.flock(f,fcntl.LOCK_EX)
     f.seek(0)
-    data=json.loads(f.read() or '[0,0]')
-    data=[data[0]+1,max(data[1],data[0]+1)]
+    active, peak, started = json.loads(f.read() or '[0,0,0]')
+    data = [active+1, max(peak,active+1), started+1]
+    pair = started//2*2+2
     f.seek(0); f.truncate(); f.write(json.dumps(data)); f.flush()
     fcntl.flock(f,fcntl.LOCK_UN)
-    time.sleep(.05)
+    while True:
+        fcntl.flock(f,fcntl.LOCK_SH)
+        f.seek(0); started=json.loads(f.read())[2]
+        fcntl.flock(f,fcntl.LOCK_UN)
+        if started >= pair:
+            break
+        time.sleep(.01)
     fcntl.flock(f,fcntl.LOCK_EX)
     f.seek(0); data=json.loads(f.read()); data[0]-=1
     f.seek(0); f.truncate(); f.write(json.dumps(data)); f.flush()
 """
-    ctx, policy, event = _host(tmp_path, cls="observation", code=code)
+    ctx, policy, event = _host(tmp_path, cls="observation", code=code, timeout_ms=5000)
     row = policy["subscriptions"][0]
     policy["subscriptions"] = [{**row, "id": f"audit-{index}"} for index in range(4)]
     ctx = replace(
@@ -364,8 +371,8 @@ with open('counts','a+') as f:
             "hooks.host.trusted": {sub["id"]: sub["digest"] for sub in policy["subscriptions"]},
         },
     )
-    run_host_subscriptions(event, HookClass.OBSERVATION, policy, ctx, 1000)
-    assert json.loads((tmp_path / "counts").read_text()) == [0, 2]
+    run_host_subscriptions(event, HookClass.OBSERVATION, policy, ctx, 12000)
+    assert json.loads((tmp_path / "counts").read_text()) == [0, 2, 4]
 
 
 def test_registered_host_chain_policy_trust_revoke_retrust_and_changed_command(hook_env: Any) -> None:

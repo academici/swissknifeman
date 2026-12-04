@@ -308,3 +308,28 @@ def test_idle_hot_worker_expires(cli: Any) -> None:
         Event().wait(0.01)
     assert processes[0].stopped
     assert bridge.run(work(hot=True), Event()).text == "worker-1"
+
+
+@pytest.mark.parametrize("other_writer", [False, True])
+def test_deferred_wallet_update_compares_original_before_replacing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, other_writer: bool
+) -> None:
+    slot = "direct"
+    wallet = tmp_path / "wallet"
+    current = wallet / ".credentials.json"
+    initial, refreshed, competing = b'{"v":1}', b'{"v":2}', b'{"v":3}'
+    atomic_write(current, initial, mode=0o600)
+    config = SlotRuntimeConfig(wallet_path=wallet)
+    provision = cli_bridge.worker_home({}, None, {slot: (config, None)}, {}, direct=True)
+    root = tmp_path / "worker"
+    with monkeypatch.context() as patch, provision(slot, root, root) as env:
+        atomic_write(Path(env["CLAUDE_CONFIG_DIR"]) / current.name, refreshed, mode=0o600)
+        if other_writer:
+            atomic_write(current, competing, mode=0o600)
+        patch.setattr(FileLock, "acquire", lambda *_args, **_kwargs: False)
+    assert len(list(wallet.glob(".credentials.pending.*"))) == 1
+    with provision(slot, root, root) as env:
+        assert (Path(env["CLAUDE_CONFIG_DIR"]) / current.name).read_bytes() == (
+            competing if other_writer else refreshed
+        )
+    assert not list(wallet.glob(".credentials.pending.*"))

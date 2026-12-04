@@ -20,6 +20,7 @@ from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import SkmError
 from skm.modules.execution.domain.budget import BudgetAccount, BudgetDimension
 from skm.modules.execution.domain.ids import ExternalEffectId
+from skm.modules.execution.domain.task import TaskKind
 from skm.modules.execution.ports import AssignmentRepository, BudgetRepository, EffectRepository
 
 from .repository_fixtures import assignment, effect, offer
@@ -71,6 +72,33 @@ def test_reservation_contention_cannot_overspend_limit(exec_side: ExecSide) -> N
     with exec_side.uow(readonly=True) as uow:
         assert uow.repo(BudgetRepository).accounts_for(run.id, None, BudgetDimension.TOKENS)[0].reserved == 7
         uow.rollback()
+
+
+def test_worker_claim_reaches_an_admissible_assignment_beyond_the_first_batch(exec_side: ExecSide) -> None:
+    with exec_side.uow() as uow:
+        run = seed_run(exec_side, uow)
+        rows = []
+        for position in range(65):
+            task = seed_task(
+                exec_side,
+                uow,
+                run.id,
+                kind=TaskKind.FOLLOWUP,
+                display_key=f"FU-{position + 1}",
+                position=position,
+            )
+            rows.append(assignment(exec_side, uow, seed_attempt(exec_side, uow, run.id, task.id)))
+        wanted = max(row.id for row in rows)
+        claimed = uow.repo(AssignmentRepository).claim(
+            worker=offer(exec_side),
+            workspace_ids=frozenset({exec_side.ws}),
+            blocked_project_ids=frozenset(),
+            now=exec_side.clock.now(),
+            ttl=timedelta(seconds=30),
+            admit=lambda row: row.id == wanted,
+        )
+        assert claimed is not None
+        assert claimed[0].id == wanted
 
 
 def test_claim_and_sweeper_skip_rows_locked_by_other_transaction(exec_side: ExecSide) -> None:

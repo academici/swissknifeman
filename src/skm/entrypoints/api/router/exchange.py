@@ -80,7 +80,7 @@ class Exchange:
             self.joinable = False
             minimum = min(self._positions.values(), default=self._offset + len(self._frames))
             if minimum == self._offset:
-                if len(self._positions) > 1:
+                if any(pos > minimum for pos in self._positions.values()):
                     lagging = [sub for sub, pos in self._positions.items() if pos == self._offset]
                     for sub in lagging:
                         del self._positions[sub]
@@ -108,13 +108,15 @@ class Exchange:
         if reply.body is not None:
             await send({"type": "http.response.body", "body": reply.body})
             return
-        index = self._positions[subscriber]
+        index = 0
         while True:
             if subscriber in self._evicted:
                 raise RuntimeError("slow subscriber evicted from router stream")
             if index in self._frames:
                 await send({"type": "http.response.body", "body": self._frames[index], "more_body": True})
                 index += 1
+                if subscriber in self._evicted:
+                    raise RuntimeError("slow subscriber evicted from router stream")
                 self._positions[subscriber] = index
                 self._notify()
             elif self._done:

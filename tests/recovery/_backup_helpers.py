@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Generator
 from hashlib import sha256
@@ -157,6 +158,7 @@ def source_authority(side: RecoverySide, root: Path) -> dict[str, str]:
     )
     return {
         "HOME": str(root),
+        "PATH": os.environ.get("PATH", os.defpath),
         "SKM_BOOTSTRAP": str(profile),
         "SKM_DATABASE_URL": str(side.dsn),
         "RECOVERY_TEST_PEPPER": PEPPER.decode(),

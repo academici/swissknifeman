@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 import socket
 import stat
@@ -203,6 +204,12 @@ def _cleanup_stale_socket(fd: int, address: str) -> bool:
 @contextmanager
 def listen(environ: Mapping[str, str]) -> Generator[socket.socket]:
     with _open_runtime(environ, create=True) as (path, fd), socket.socket(socket.AF_UNIX) as listener:
+        # Serialize stale recovery and binding across daemon processes, including
+        # the interval in which the new endpoint is bound but not yet listening.
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise OSError(errno.EADDRINUSE, os.strerror(errno.EADDRINUSE)) from exc
         # This is the only listener in the foreground daemon. The bind is atomic and never replaces
         # an existing entry. Set permissions at creation time instead of chmod'ing a pathname.
         with _UMASK_LOCK:

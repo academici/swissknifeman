@@ -299,10 +299,11 @@ async def _remote_stream(
                     await output.push(wire)
                 preface.clear()
             if terminal(target, event):
-                result.success = True
+                result.success = result.committed
                 break
-        if result.committed:
-            result.success = True
+        else:
+            if result.committed:
+                output.mark_unjoinable()
 
 
 async def _cli(

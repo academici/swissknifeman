@@ -298,7 +298,12 @@ def create_router_app(state: RouterState, *, on_start: Callable[[], None] | None
     async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
         if on_start is not None:
             on_start()
-        yield
+        try:
+            yield
+        finally:
+            with state.lease() as generation:
+                for upstream in generation.remotes.values():
+                    await upstream.close_loop_client()
 
     return Starlette(routes=routes, lifespan=lifespan)
 

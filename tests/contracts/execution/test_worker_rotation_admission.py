@@ -2,7 +2,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
 from threading import Event
 from time import monotonic, sleep
 from typing import Any, Literal, cast
@@ -16,6 +15,7 @@ from contracts.execution._client_execution import (
     begin_command,
     configure_execution,
     model_snapshot,
+    next_observation_time,
     prepare_agent_request,
     register_worker,
     schedule,
@@ -103,8 +103,9 @@ def test_rotation_commits_before_worker_admission_waiting_for_ownership(
             pending = pool.submit(dispatch_new, worker.client, command)
             _await_pg_lock(side.dsn, relation="skm_execution.runs", blocking_pid=ownership.info.backend_pid)
             successor = _rotate(side, worker)
-            side.clock.advance(timedelta(seconds=1))
-            dispatch_new(successor.client, model_snapshot(successor, side.clock.now(), ("fake-b",)))
+            dispatch_new(
+                successor.client, model_snapshot(successor, next_observation_time(side), ("fake-b",))
+            )
             ownership.commit()
         with pytest.raises(SkmError) as obsolete:
             pending.result(timeout=15)

@@ -8,6 +8,7 @@ import os
 import stat
 from contextlib import asynccontextmanager, suppress
 from copy import copy
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from threading import Lock
 from typing import TYPE_CHECKING, cast
 from weakref import WeakKeyDictionary
@@ -110,6 +111,7 @@ class RouterUpstream:
             client = self._clients.get(loop)
             if client is None or client.is_closed:
                 client = httpx.AsyncClient(
+                    cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
                     proxy=self._bridge_url,
                     verify=self._verify,
                     trust_env=False,
@@ -117,6 +119,13 @@ class RouterUpstream:
                 )
                 self._clients[loop] = client
             return client
+
+    async def close_loop_client(self) -> None:
+        """Release this loop's connections before the ASGI server closes the loop."""
+        with self._client_lock:
+            client = self._clients.pop(asyncio.get_running_loop(), None)
+        if client is not None:
+            await client.aclose()
 
     def close(self) -> None:
         with self._client_lock:

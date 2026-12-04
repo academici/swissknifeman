@@ -39,6 +39,7 @@ from skm.modules.execution.host.isolation import IsolationSpec
 from skm.modules.execution.host.stages.base import StageCapture, StageRequest
 from skm.modules.execution.host.stages.run_checks import RunChecksStage
 from skm.modules.execution.host.worker_loop import _instruction
+from skm.modules.execution.ports import RunRepository
 from skm.modules.extensions import public as extensions
 from skm.modules.extensions.ports import BuiltinPacks
 from skm.modules.runtimes import public as runtimes
@@ -226,6 +227,16 @@ def register_worker(
     dispatch_new(worker.client, model_snapshot(worker, side.clock.now(), models))
     worker.heartbeat()
     return worker
+
+
+def next_observation_time(side: ClientBackend) -> datetime:
+    # Admission compares observations to the execution repository's clock.
+    if side.dsn:
+        with side.uow() as uow:
+            side.clock.set(uow.repo(RunRepository).now())
+    else:
+        side.clock.advance(timedelta(seconds=1))
+    return side.clock.now()
 
 
 def model_snapshot(

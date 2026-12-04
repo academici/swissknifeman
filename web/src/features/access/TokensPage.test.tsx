@@ -123,5 +123,5 @@ it("rotates an active token and reveals the new secret once", async () => {
   await user.click(confirm.getByRole("button", { name: "Подтвердить ротацию" }));
   const reveal = within(await screen.findByRole("dialog", { name: "Секрет токена" }));
   expect(reveal.getByLabelText("Секрет токена")).toHaveProperty("value", rotatedSecret);
-  expect(posts[0]).toMatchObject({ path: "/api/v1/tokens/token-a/rotate", idempotency: expect.any(String) });
+  expect(posts[0]).toMatchObject({ path: "/api/v1/tokens/token-a/rotate", idempotency: null });
 });

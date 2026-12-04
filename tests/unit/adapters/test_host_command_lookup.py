@@ -33,6 +33,20 @@ def test_lookup_without_path_uses_the_session_path(tmp_path: Path) -> None:
     assert _which(session, tmp_path, {"PATH": "/nonexistent"}) != 0  # an explicit PATH still wins
 
 
+def test_explicit_relative_path_uses_command_cwd_and_respects_output_limit(tmp_path: Path) -> None:
+    bin_dir = _hook_dir(tmp_path)
+    result = SubprocessHostCommandRunner().run(
+        ("which", "--", "skm-hook-probe"),
+        cwd=tmp_path,
+        env={"PATH": bin_dir.name},
+        stdin=b"",
+        timeout_ms=1000,
+        max_stdout=2,
+    )
+    assert result.exit_code == 0
+    assert result.stdout == str(bin_dir).encode()[:2]
+
+
 def test_relative_session_entries_are_never_searched(tmp_path: Path) -> None:
     _hook_dir(tmp_path)
     runner = SubprocessHostCommandRunner.for_session({"PATH": "user bin:/usr/bin:/bin"})

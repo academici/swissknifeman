@@ -59,6 +59,8 @@ class SubprocessHostCommandRunner(HostCommandRunner):
         if len(argv) == 3 and argv[0] == "which" and argv[1] == "--":
             program = argv[2]
             search_path = env.get("PATH", "")
+            if search_path:
+                search_path = os.pathsep.join(str(cwd / entry) for entry in search_path.split(os.pathsep))
             candidate = (
                 str(cwd / program) if os.path.sep in program and not os.path.isabs(program) else program
             )
@@ -66,7 +68,8 @@ class SubprocessHostCommandRunner(HostCommandRunner):
             elapsed = int((time.monotonic() - started) * 1000)
             if found is None:
                 return CommandResult(1, b"", b"", elapsed, False)
-            return CommandResult(0, f"{found}\n".encode(), b"", elapsed, False)
+            stdout = os.fsencode(found) + b"\n"
+            return CommandResult(0, stdout[: min(max_stdout, 65536)], b"", elapsed, False)
         try:
             # The platform runner owns the session/group, closes inherited fds and uses argv without a shell.
             result = run(

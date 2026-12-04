@@ -322,6 +322,7 @@ def _host(
     code: str = "",
     trusted: bool = True,
     refs: dict[str, str] | None = None,
+    timeout_ms: int = 250,
 ) -> tuple[HostContext, dict[str, Any], NormalizedHookEvent]:
     config = {
         "class": cls,
@@ -335,7 +336,7 @@ def _host(
             "env_refs": refs or {},
         },
         "failure_policy": "deny" if cls == "enforcement" else "retry",
-        "timeout_ms": 250,
+        "timeout_ms": timeout_ms,
         "retry": {"max_attempts": 2, "backoff": {"initial_ms": 100, "factor": 1.0, "max_ms": 100}},
     }
     parsed, errors = parse_subscriptions(cast("Any", {"audit": config}), {"audit": "project"})

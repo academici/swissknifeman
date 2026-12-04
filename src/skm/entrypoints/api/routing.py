@@ -242,7 +242,10 @@ def _parameter(value: str, schemas: tuple[Any, ...]) -> Any:
     if any(kind == "integer" or (isinstance(kind, list) and "integer" in kind) for kind in types):
         if not re.fullmatch(r"-?(0|[1-9][0-9]*)", value):
             _invalid("Invalid integer parameter")
-        return int(value)
+        try:
+            return int(value)
+        except ValueError:
+            _invalid("Invalid integer parameter")
     if "boolean" in types:
         if value not in {"true", "false"}:
             _invalid("Invalid boolean parameter")
@@ -250,7 +253,7 @@ def _parameter(value: str, schemas: tuple[Any, ...]) -> Any:
     if any(kind == "object" or (isinstance(kind, list) and "object" in kind) for kind in types):
         try:
             parsed: object = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             _invalid("Invalid JSON object parameter")
         if not isinstance(parsed, dict):
             _invalid("Invalid JSON object parameter")

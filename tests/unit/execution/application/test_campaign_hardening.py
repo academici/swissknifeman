@@ -126,6 +126,7 @@ def test_follow_resumes_terminal_feed_and_preserves_cursor_on_failed_output(tmp_
     from concurrent.futures import ThreadPoolExecutor
 
     from skm.entrypoints.cli.commands import autopilot as cli
+    from skm.platform.fs.file_lock import FileLock
 
     path = tmp_path / "cursor.json"
     status = {"effective_state": "running"}
@@ -144,7 +145,7 @@ def test_follow_resumes_terminal_feed_and_preserves_cursor_on_failed_output(tmp_
     ctx: Any = SimpleNamespace(client=client)
     assert cli.follow(ctx, project, cursor_file=path, seconds=0, lock="") == 0
     assert json.loads(path.read_text()) == {"workspace_id": workspace, "project_id": project, "after": 10}
-    with cli.FileLock(tmp_path / "cursor.json.lock").hold(timeout_seconds=0), ThreadPoolExecutor(1) as pool:
+    with FileLock(tmp_path / "cursor.json.lock").hold(timeout_seconds=0), ThreadPoolExecutor(1) as pool:
         with pytest.raises(SkmError) as busy:
             pool.submit(cli.follow, ctx, project, cursor_file=path, seconds=0, lock="").result()
         assert busy.value.code.value == "CHECKOUT_BUSY"

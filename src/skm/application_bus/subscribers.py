@@ -112,7 +112,7 @@ class OutboxRelayPass:
         self._actor = actor
         self._cursor: str | None = None
 
-    def _due(self) -> tuple[str, ...]:
+    def _due(self, visibility: timedelta) -> tuple[str, ...]:
         shared = self._shared
         with shared.uow_factory(delivery_meta(shared, None), readonly=True) as uow:
             store = uow.repo(OutboxStore)
@@ -121,6 +121,7 @@ class OutboxRelayPass:
                 prefixes=self._prefixes,
                 include_sse=True,
                 now=shared.clock.now(),
+                visibility_timeout=visibility,
                 after=self._cursor,
                 limit=self._batch,
             )
@@ -131,6 +132,7 @@ class OutboxRelayPass:
                     prefixes=self._prefixes,
                     include_sse=True,
                     now=shared.clock.now(),
+                    visibility_timeout=visibility,
                     after=None,
                     limit=self._batch,
                 )
@@ -151,7 +153,7 @@ class OutboxRelayPass:
             uow.commit()
         return items
 
-    def _claim_dead(self) -> tuple[OutboxItem, ...]:
+    def _claim_dead(self, visibility: timedelta) -> tuple[OutboxItem, ...]:
         shared = self._shared
         with shared.uow_factory(delivery_meta(shared, None), isolation=Isolation.READ_COMMITTED) as uow:
             items = uow.repo(OutboxStore).claim_dead_notifications(
@@ -159,6 +161,7 @@ class OutboxRelayPass:
                 relay_id=shared.relay_id,
                 now=shared.clock.now(),
                 limit=self._dead_batch,
+                visibility_timeout=visibility,
             )
             uow.commit()
         return items
@@ -168,7 +171,7 @@ class OutboxRelayPass:
         shared, dispatcher, actor = self._shared, self._dispatcher, self._actor
         if not self._announcing or dispatcher is None or actor is None:
             return
-        for item in self._claim_dead():
+        for item in self._claim_dead(timedelta(seconds=settings.visibility_timeout_seconds)):
             spec = shared.registry.route(item.destination)
             if not isinstance(spec, ExternalConsumerSpec) or spec.on_dead is None:
                 continue
@@ -184,12 +187,12 @@ class OutboxRelayPass:
     def run_once(self) -> dict[DeliveryOutcome, int]:
         """One pass; the outcome counts of the rows it handled (empty when nothing was due)."""
         settings = self._settings()
-        destinations = self._due()
+        visibility = timedelta(seconds=settings.visibility_timeout_seconds)
+        destinations = self._due(visibility)
         counts: dict[DeliveryOutcome, int] = {}
         shared = self._shared
         if destinations:
             share = max(1, self._batch // len(destinations))
-            visibility = timedelta(seconds=settings.visibility_timeout_seconds)
             for destination in destinations:
                 for item in self._claim(destination, share, visibility_timeout=visibility):
                     outcome = route_delivery(shared, item, settings)

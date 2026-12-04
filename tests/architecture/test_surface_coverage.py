@@ -105,12 +105,25 @@ SURFACES = {
     "execution.get_attempt": ("P11.02.e", (("GET", "/api/v1/attempts/{attempt_id}"),)),
     "execution.get_autopilot_status": ("P11.02.e", (("GET", "/api/v1/projects/{project_id}/autopilot"),)),
     "execution.get_fix_brief": ("P11.02.e", (("GET", "/api/v1/fix-briefs/{fix_brief_id}"),)),
-    "execution.get_readiness_report": ("P11.02.e", (("GET", "/api/v1/readiness-reports/{report_id}"),)),
+    "execution.get_readiness_report": (
+        "P11.02.e",
+        (
+            ("GET", "/api/v1/readiness-reports/{report_id}"),
+            ("GET", "/api/v1/revisions/{revision_id}/readiness-report"),
+        ),
+    ),
     "execution.get_revision_visa": (
         "I-11.4",
         (("GET", "/api/v1/plans/{plan_id}/revisions/{revision_id}/visa"),),
     ),
-    "execution.get_review_receipt": ("P11.02.e", (("GET", "/api/v1/runs/{run_id}/review-receipt"),)),
+    "execution.get_review_receipt": (
+        "P11.02.e",
+        (
+            ("GET", "/api/v1/runs/{run_id}/review-receipt"),
+            ("GET", "/api/v1/projects/{project_id}/review-receipt"),
+            ("GET", "/api/v1/review-requests/{request_id}/receipt"),
+        ),
+    ),
     "execution.get_review_roi": ("I-12.3", (("GET", "/api/v1/runs/{run_id}/analytics/review-roi"),)),
     "execution.get_run": ("P11.02.e", (("GET", "/api/v1/runs/{run_id}"),)),
     "execution.get_execution_detail": ("P12.05.a", (("GET", "/api/v1/execution/detail"),)),
@@ -466,9 +479,21 @@ SURFACES = {
         "P11.02.b",
         (("DELETE", "/api/v1/projects/{project_id}/repositories/{mount_name}"),),
     ),
-    "workspace.get_host": ("P11.02.b", (("GET", "/api/v1/hosts/{host_id}"),)),
-    "workspace.get_project": ("P11.02.b", (("GET", "/api/v1/projects/{project_id}"),)),
-    "workspace.get_workspace": ("P11.02.b", (("GET", "/api/v1/workspaces/{workspace_id}"),)),
+    "workspace.get_host": (
+        "P11.02.b",
+        (("GET", "/api/v1/hosts/{host_id}"), ("GET", "/api/v1/hosts/lookup/by-name")),
+    ),
+    "workspace.get_project": (
+        "P11.02.b",
+        (
+            ("GET", "/api/v1/projects/{project_id}"),
+            ("GET", "/api/v1/workspaces/by-slug/{workspace_slug}/projects/{project_slug}"),
+        ),
+    ),
+    "workspace.get_workspace": (
+        "P11.02.b",
+        (("GET", "/api/v1/workspaces/{workspace_id}"), ("GET", "/api/v1/workspaces/by-slug/{slug}")),
+    ),
     "workspace.list_hosts": ("P11.02.b", (("GET", "/api/v1/hosts"),)),
     "workspace.list_project_repositories": (
         "P11.02.b",

@@ -56,6 +56,26 @@ def test_anthropic_body_and_allowlisted_headers(
     assert not {"authorization", "cookie", "x-conversation-id", "x-extra"}.intersection(request.headers)
 
 
+def test_pooled_transport_does_not_share_upstream_cookies(router_factory: Any, http_router: Any) -> None:
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie"))
+        response = upstream(b'{"input_tokens":1}')
+        response.headers["Set-Cookie"] = "session=first; Path=/"
+        return response
+
+    with http_router(router_factory(), handler) as client:
+        for key in ("client-one", "client-two"):
+            response = client.post(
+                "/v1/messages/count_tokens",
+                json={"model": "model"},
+                headers={"Authorization": f"Bearer {key}"},
+            )
+            assert response.status_code == 200
+    assert seen == [None, None]
+
+
 def test_operator_enforces_openrouter_zdr(router_factory: Any, http_router: Any) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer provider-key"

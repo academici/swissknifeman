@@ -211,6 +211,7 @@ class OutboxStore(Protocol):
         now: datetime,
         after: str | None,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[str, ...]: ...
 
     def claim(
@@ -250,6 +251,7 @@ class OutboxStore(Protocol):
         relay_id: str,
         now: datetime,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[OutboxItem, ...]: ...
 
     def mark_dead_notified(

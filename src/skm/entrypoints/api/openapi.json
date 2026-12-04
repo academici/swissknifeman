@@ -60581,6 +60581,56 @@
         "x-skm-permission": "host.manage"
       }
     },
+    "/hosts/lookup/by-name": {
+      "get": {
+        "operationId": "workspace_get_host_by_name",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace.view.host.v1"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "workspace"
+        ],
+        "x-skm-permission": "workspace.read"
+      }
+    },
     "/hosts/{host_id}": {
       "get": {
         "operationId": "workspace_get_host",
@@ -68886,6 +68936,64 @@
         "x-skm-permission": "context.read"
       }
     },
+    "/projects/{project_id}/review-receipt": {
+      "get": {
+        "operationId": "execution_get_review_receipt_by_tree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mount",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tree_digest",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/digest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/execution.view.get-review-receipt.v1"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "execution"
+        ],
+        "x-skm-permission": "run.read"
+      }
+    },
     "/projects/{project_id}/review-requests": {
       "post": {
         "operationId": "execution_request_review",
@@ -69626,6 +69734,90 @@
           "workspace"
         ],
         "x-skm-permission": "token.own"
+      }
+    },
+    "/review-requests/{request_id}/receipt": {
+      "get": {
+        "operationId": "execution_get_review_receipt_by_request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/execution.view.get-review-receipt.v1"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "execution"
+        ],
+        "x-skm-permission": "run.read"
+      }
+    },
+    "/revisions/{revision_id}/readiness-report": {
+      "get": {
+        "operationId": "execution_get_readiness_report_by_revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/execution.view.get-readiness-report.v1"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "execution"
+        ],
+        "x-skm-permission": "run.read"
       }
     },
     "/runs/{run_id}": {
@@ -74308,6 +74500,138 @@
           "workspace"
         ],
         "x-skm-permission": "workspace.create"
+      }
+    },
+    "/workspaces/by-slug/{slug}": {
+      "get": {
+        "operationId": "workspace_get_workspace_by_slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace.view.workspace.v1"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspaces/by-slug/{workspace_slug}/projects/{project_slug}": {
+      "get": {
+        "operationId": "workspace_get_project_by_slugs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/workspace.defs.v1/$defs/slug"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace.view.project.v1"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "workspace"
+        ]
       }
     },
     "/workspaces/{workspace_id}": {

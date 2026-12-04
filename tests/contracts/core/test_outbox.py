@@ -194,6 +194,18 @@ def test_a_claimed_row_is_hidden_from_another_relay_until_the_claim_expires(back
     assert again.claimed_at >= first.claimed_at + EXPIRED
 
 
+def test_relay_discovers_an_abandoned_claim_after_configured_timeout(backend: TestBackend) -> None:
+    start(backend)
+    echo(backend)
+    claim(backend, "crashed")
+    worker = relay(backend, settings=replace(SETTINGS, visibility_timeout_seconds=10))
+    worker.run_once()
+    assert rows(backend) == [("pending", 1)]
+    backend.clock.advance(timedelta(seconds=11))
+    worker.run_once()
+    assert rows(backend) == [("delivered", 2)]
+
+
 def test_a_stale_claimant_marks_nothing(backend: TestBackend) -> None:
     start(backend)
     echo(backend)

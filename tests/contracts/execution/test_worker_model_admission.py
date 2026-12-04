@@ -1,7 +1,6 @@
 """A particular claim keeps its offered routes and the run's chosen resource versions."""
 
 from dataclasses import replace
-from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -13,6 +12,7 @@ from contracts.execution._client_execution import (
     begin_command,
     configure_execution,
     model_snapshot,
+    next_observation_time,
     prepare_agent_request,
     register_worker,
     schedule,
@@ -57,8 +57,7 @@ def _publish_test_pack(side: ClientBackend, version: str) -> None:
 
 
 def _publish_both(side: ClientBackend, worker: ClientWorker) -> None:
-    side.clock.advance(timedelta(seconds=1))
-    observed = side.clock.now()
+    observed = next_observation_time(side)
     snapshot = model_snapshot(worker, observed, ("fake-b",)).to_json()
     snapshot["installations"] += [{**item, "runtime_id": "fake_alt"} for item in snapshot["installations"]]
     snapshot["model_offers"] += [{**item, "runtime_id": "fake_alt"} for item in snapshot["model_offers"]]
@@ -170,8 +169,7 @@ def test_first_runtime_handoff_uses_the_exact_claim_routes_and_pinned_resources(
             ),
         )
     else:
-        side.clock.advance(timedelta(seconds=1))
-        dispatch_new(worker.client, model_snapshot(worker, side.clock.now(), ("fake-b",)))
+        dispatch_new(worker.client, model_snapshot(worker, next_observation_time(side), ("fake-b",)))
     reply: Any = dispatch_new(worker.client, handoff)
     assert reply["refusal"]["code"] == ErrorCode.CAPABILITY_UNAVAILABLE
     with side.uow() as uow:

@@ -280,10 +280,11 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         self._local_auth = local_auth
         self._auth_state = AuthState.UNKNOWN
         self._lock = threading.RLock()
+        self._starting: set[str] = set()
         self._sessions: dict[str, _ManagedSession] = {}
-        self._completed_results: OrderedDict[
-            str, tuple[SessionHandle, RuntimeResult, CancellationResult | None]
-        ] = OrderedDict()
+        self._completed_results: OrderedDict[str, tuple[SessionHandle, RuntimeResult, CancellationResult]] = (
+            OrderedDict()
+        )
 
     # Adapter-specific hooks ------------------------------------------------------------------
 
@@ -406,7 +407,22 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         )
 
     @override
-    def start(self, request: AgentRequest) -> SessionHandle:  # noqa: PLR0915 - ordered bound spawn lifecycle
+    def start(self, request: AgentRequest) -> SessionHandle:
+        with self._lock:
+            if (
+                request.request_id in self._starting
+                or request.request_id in self._sessions
+                or request.request_id in self._completed_results
+            ):
+                raise ValueError(f"session {request.request_id!r} already started")
+            self._starting.add(request.request_id)
+        try:
+            return self._start_session(request)
+        finally:
+            with self._lock:
+                self._starting.discard(request.request_id)
+
+    def _start_session(self, request: AgentRequest) -> SessionHandle:  # noqa: PLR0915 - ordered spawn lifecycle
         validate_request(request, self.capabilities())
         network = request.permissions.network
         if self._egress_proxy is not None and network.mode == "none":
@@ -426,10 +442,6 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
                     "runtime_id": self.runtime_id,
                 },
             )
-
-        with self._lock:
-            if request.request_id in self._sessions:
-                raise ValueError(f"session {request.request_id!r} already started")
 
         state_root = self._resolve_state_root(request)
         steps_parent = private_dir(state_root / "steps")
@@ -605,9 +617,7 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         with self._lock:
             cached = self._completed_results.get(handle.request_id)
             if cached is not None and cached[0] is handle:
-                if cached[2] is not None:
-                    return cached[2]
-                return _cancellation_from_result(cached[1])
+                return cached[2]
             managed = self._lookup_locked(handle)
         with managed.cond:
             if managed.cancellation is not None:
@@ -624,6 +634,10 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
                 res, already_done=already_done, ignored_events=ignored_events
             )
             managed.cancellation = result_cancel
+            with self._lock:
+                cached = self._completed_results.get(handle.request_id)
+                if cached is not None and cached[0] is handle:
+                    self._completed_results[handle.request_id] = (handle, res, result_cancel)
             return result_cancel
 
     @override
@@ -636,12 +650,11 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
         with managed.cond:
             while not managed.done:
                 managed.cond.wait(timeout=_WAIT_SECONDS)
-            cached_cancel = managed.cancellation
-        res = managed.cli_session.result()
-        self._update_auth_from_result(res)
-        with self._lock:
-            self._sessions.pop(handle.request_id, None)
-            self._record_completed_locked(handle, res, cached_cancel)
+            res = managed.cli_session.result()
+            with self._lock:
+                if self._sessions.get(handle.request_id) is managed:
+                    del self._sessions[handle.request_id]
+                    self._record_completed_locked(managed, res)
         return res
 
     def _drive_session(self, managed: _ManagedSession) -> None:
@@ -675,9 +688,8 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
                                 self._sessions.pop(req_id, None)
                                 with suppress(SkmError, RuntimeError):
                                     self._record_completed_locked(
-                                        evicted.handle,
+                                        evicted,
                                         evicted.cli_session.result(),
-                                        evicted.cancellation,
                                     )
 
     def _update_auth_from_result(self, res: RuntimeResult) -> None:
@@ -689,10 +701,14 @@ class CliAgentRuntime[ProbedT: ProbedCli](AgentRuntime):
 
     def _record_completed_locked(
         self,
-        handle: SessionHandle,
+        managed: _ManagedSession,
         res: RuntimeResult,
-        cancellation: CancellationResult | None,
     ) -> None:
+        handle = managed.handle
+        cancellation = managed.cancellation or _cancellation_from_result(
+            res,
+            ignored_events=[event.signal for event in managed.emitted if isinstance(event, CancelIgnored)],
+        )
         self._completed_results[handle.request_id] = (handle, res, cancellation)
         while len(self._completed_results) > _MAX_COMPLETED_RESULTS:
             self._completed_results.popitem(last=False)

@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
@@ -23,7 +23,6 @@ from skm.adapters.postgres.execution.mapping import (
     run,
 )
 from skm.adapters.postgres.jsonb import require_aware
-from skm.adapters.postgres.uow import ensure_in_transaction
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import Conflict
 from skm.kernel.ids import AttemptId, ProjectId, WorkspaceId
@@ -281,7 +280,8 @@ class PostgresAssignmentRepository:
         exp_aw = require_aware(now + ttl)
 
         def _claim() -> tuple[Assignment, Lease] | None:
-            with self._conn.cursor(row_factory=dict_row) as cur:
+            with self._conn.cursor(name=f"assignment_candidates_{uuid4().hex}", row_factory=dict_row) as cur:
+                cur.itersize = 64
                 cur.execute(
                     """
                     SELECT a.id, a.run_id, a.task_id, a.attempt_id, a.reconcile_effect_id
@@ -300,7 +300,6 @@ class PostgresAssignmentRepository:
                        AND a.environment_kind = ANY(%s::text[])
                      ORDER BY COALESCE(r.started_at, r.created_at) ASC,
                               a.priority ASC, a.available_at ASC, a.id ASC
-                     LIMIT 64
                     """,
                     (
                         ws_arr,
@@ -313,21 +312,19 @@ class PostgresAssignmentRepository:
                         env_arr,
                     ),
                 )
-                candidates = cur.fetchall()
-            for cand in candidates:
-                try:
-                    ensure_in_transaction(self._conn)
-                    with self._conn.transaction():
-                        return self._try_claim_candidate(
-                            cand,
-                            worker=worker,
-                            blocked_set=blocked_set,
-                            now_aw=now_aw,
-                            exp_aw=exp_aw,
-                            admit=admit,
-                        )
-                except _SkipCandidate:
-                    continue
+                for cand in cur:
+                    try:
+                        with self._conn.transaction():
+                            return self._try_claim_candidate(
+                                cand,
+                                worker=worker,
+                                blocked_set=blocked_set,
+                                now_aw=now_aw,
+                                exp_aw=exp_aw,
+                                admit=admit,
+                            )
+                    except _SkipCandidate:
+                        continue
             return None
 
         return run(_claim)

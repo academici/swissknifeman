@@ -424,6 +424,14 @@
       "wired": "route"
     },
     {
+      "operation": "execution.get_readiness_report",
+      "owner": "P11.02.e",
+      "method": "GET",
+      "path": "/api/v1/revisions/{revision_id}/readiness-report",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
       "operation": "execution.get_revision_visa",
       "owner": "I-11.4",
       "method": "GET",
@@ -436,6 +444,22 @@
       "owner": "P11.02.e",
       "method": "GET",
       "path": "/api/v1/runs/{run_id}/review-receipt",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
+      "operation": "execution.get_review_receipt",
+      "owner": "P11.02.e",
+      "method": "GET",
+      "path": "/api/v1/projects/{project_id}/review-receipt",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
+      "operation": "execution.get_review_receipt",
+      "owner": "P11.02.e",
+      "method": "GET",
+      "path": "/api/v1/review-requests/{request_id}/receipt",
       "evidence": "table",
       "wired": "route"
     },
@@ -1832,6 +1856,14 @@
       "wired": "route"
     },
     {
+      "operation": "workspace.get_host",
+      "owner": "P11.02.b",
+      "method": "GET",
+      "path": "/api/v1/hosts/lookup/by-name",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
       "operation": "workspace.get_project",
       "owner": "P11.02.b",
       "method": "GET",
@@ -1840,10 +1872,26 @@
       "wired": "route"
     },
     {
+      "operation": "workspace.get_project",
+      "owner": "P11.02.b",
+      "method": "GET",
+      "path": "/api/v1/workspaces/by-slug/{workspace_slug}/projects/{project_slug}",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
       "operation": "workspace.get_workspace",
       "owner": "P11.02.b",
       "method": "GET",
       "path": "/api/v1/workspaces/{workspace_id}",
+      "evidence": "table",
+      "wired": "route"
+    },
+    {
+      "operation": "workspace.get_workspace",
+      "owner": "P11.02.b",
+      "method": "GET",
+      "path": "/api/v1/workspaces/by-slug/{slug}",
       "evidence": "table",
       "wired": "route"
     },

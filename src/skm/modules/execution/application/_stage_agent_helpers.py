@@ -396,7 +396,10 @@ def route_agent(
             as_of=fenced.now,
         )
     except SkmError as exc:
-        if effort == base_effort or exc.code is not ErrorCode.CAPABILITY_UNAVAILABLE:
+        if (
+            effort_order.index(effort) >= effort_order.index(base_effort)
+            or exc.code is not ErrorCode.CAPABILITY_UNAVAILABLE
+        ):
             raise
         req = replace(req, effort=base_effort)
         route = route_role(

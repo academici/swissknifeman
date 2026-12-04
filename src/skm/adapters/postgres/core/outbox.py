@@ -134,7 +134,7 @@ _LIST: Final = """
 SELECT o.id, o.event_id, o.destination, o.state, o.attempts, o.last_error, o.created_at, o.available_at
   FROM skm_core.outbox o
  WHERE o.destination COLLATE "C" >= %(prefix)s COLLATE "C"
-   AND (%(upper)s::text IS NULL OR o.destination COLLATE "C" < %(upper)s COLLATE "C")
+   AND starts_with(o.destination, %(prefix)s)
    AND (%(state)s::text IS NULL OR o.state = %(state)s
         OR (%(state)s::text = 'pending' AND o.state = 'failed'))
    AND (%(workspace_id)s::uuid IS NULL OR EXISTS (
@@ -229,13 +229,14 @@ class PostgresOutboxStore:
         now: datetime,
         after: str | None,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[str, ...]:
         if limit <= 0:
             return ()
         require_aware(now)
         params = {
             "now": now,
-            "visibility": self._visibility,
+            "visibility": self._visibility if visibility_timeout is None else visibility_timeout,
             "consumers": sorted(consumer_ids),
             "prefixes": sorted(prefixes),
             "sse": include_sse,
@@ -308,6 +309,7 @@ class PostgresOutboxStore:
         relay_id: str,
         now: datetime,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[OutboxItem, ...]:
         if limit <= 0 or not prefixes:
             return ()
@@ -316,7 +318,7 @@ class PostgresOutboxStore:
             "prefixes": sorted(prefixes),
             "relay_id": relay_id,
             "now": now,
-            "visibility": self._visibility,
+            "visibility": self._visibility if visibility_timeout is None else visibility_timeout,
             "limit": limit,
         }
         return _items(self._conn.execute(_CLAIM_DEAD, params).fetchall())
@@ -401,12 +403,8 @@ class PostgresOutboxStore:
     ) -> Page[OutboxEntry]:
         if limit <= 0:
             return Page(())
-        upper: str | None = None
-        if destination_prefix and ord(destination_prefix[-1]) < 0x10FFFF:
-            upper = destination_prefix[:-1] + chr(ord(destination_prefix[-1]) + 1)
         params = {
             "prefix": destination_prefix,
-            "upper": upper,
             "state": None if state is None else state.value,
             "workspace_id": workspace_id,
             "after": after,

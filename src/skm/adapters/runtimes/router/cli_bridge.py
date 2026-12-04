@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
-import os
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Any, cast
 from skm.adapters.runtimes import apply_proxy_env
 from skm.adapters.runtimes.pool.shallow_home import (
     ShallowHome,
+    read_private_credentials,
     read_wallet_credentials,
     validate_directory,
     write_wallet_credentials,
 )
 from skm.kernel.errors import SkmError, ValidationFailed
-from skm.platform.fs.atomic_write import assert_safe_replace_target
+from skm.platform.fs.atomic_write import assert_safe_replace_target, atomic_write
 from skm.platform.fs.file_lock import FileLock, LockTimeout
 from skm.platform.process.environment import build_env
 from skm.platform.process.runner import spawn
@@ -117,7 +118,8 @@ def worker_home(
                 assert_safe_replace_target(lock_path)
                 lock = FileLock(lock_path)
                 with lock.hold(timeout_seconds=3):
-                    _reconcile_pending_wallet(wallet)
+                    if config.write_back:
+                        _reconcile_pending_wallet(wallet)
                     original = layout.stage("claude_code")
                 if config.write_back:
                     cleanup.callback(_persist_wallet, lock, layout, original)
@@ -136,21 +138,23 @@ def worker_home(
     return provision
 
 
+def _wallet_version(credentials: bytes | None) -> str:
+    return "empty" if credentials is None else hashlib.sha256(credentials).hexdigest()
+
+
 def _reconcile_pending_wallet(wallet: Path) -> None:
+    target = wallet / ".credentials.json"
+    # Newest first for concurrent refreshes based on the same wallet version.
     pending = sorted(
-        wallet.glob(".credentials.pending.*"),
-        key=lambda p: p.stat().st_mtime_ns if p.is_file() else 0,
-        reverse=True,
+        wallet.glob(".credentials.pending.*.*"), key=lambda p: p.lstat().st_mtime_ns, reverse=True
     )
-    if pending:
-        newest = pending[0]
-        target = wallet / ".credentials.json"
-        with suppress(OSError, SkmError):
-            if not target.exists() or newest.stat().st_mtime_ns > target.stat().st_mtime_ns:
-                write_wallet_credentials(target, newest.read_bytes())
-        for stale in pending:
-            with suppress(FileNotFoundError):
-                stale.unlink()
+    for candidate in pending:
+        expected = candidate.name.split(".")[-2]
+        if expected == _wallet_version(read_wallet_credentials(target)):
+            data = read_private_credentials(candidate)
+            if data is not None:
+                write_wallet_credentials(target, data)
+        candidate.unlink(missing_ok=True)
 
 
 def _persist_wallet(lock: FileLock, layout: ShallowHome, original: bytes | None) -> None:
@@ -161,17 +165,12 @@ def _persist_wallet(lock: FileLock, layout: ShallowHome, original: bytes | None)
             if read_wallet_credentials(layout.wallet / ".credentials.json") == original:
                 layout.persist("claude_code", original)
     except LockTimeout:
-        staged = layout.session_home / ".credentials.json"
-        with suppress(OSError, ValueError, RecursionError):
-            if staged.is_file():
-                raw = staged.read_bytes()
-                if raw != original and len(raw) <= 1_048_576 and isinstance(json.loads(raw), dict):
-                    pending = layout.wallet / f".credentials.pending.{os.getpid()}"
-                    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-                    try:
-                        os.write(fd, raw)
-                    finally:
-                        os.close(fd)
+        validate_directory(layout.session_home)
+        updated = read_private_credentials(layout.session_home / ".credentials.json")
+        if updated is not None and updated != original:
+            pending = layout.wallet / f".credentials.pending.{_wallet_version(original)}.{token_urlsafe(16)}"
+            validate_directory(layout.wallet)
+            atomic_write(pending, updated, mode=0o600, private=True)
 
 
 class ConversationBusy(Exception):

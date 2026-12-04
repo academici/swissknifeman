@@ -141,3 +141,31 @@ c = "skm-hop-client"
     assert was_closed is False
     upstream.close()
     assert upstream._clients == {}
+
+
+def test_exchange_backpressures_when_all_subscribers_need_the_oldest_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("skm.entrypoints.api.router.exchange._MAX_REPLAY_FRAMES", 1)
+
+    async def exercise() -> None:
+        async def produce(ex: Exchange) -> None:
+            ex.reply(Reply(200))
+            await ex.push(b"first")
+            await ex.push(b"second")
+
+        exchange = Exchange(produce)
+        subscribers = [exchange.subscribe(), exchange.subscribe()]
+        await asyncio.sleep(0)
+        assert not exchange.task.done()
+        delivered: list[bytes] = []
+
+        async def collect(event: Any) -> None:
+            if event.get("body"):
+                delivered.append(event["body"])
+
+        await asyncio.gather(*(exchange.send(sub, collect) for sub in subscribers))
+        await exchange.task
+        assert delivered.count(b"first") == delivered.count(b"second") == 2
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=3))

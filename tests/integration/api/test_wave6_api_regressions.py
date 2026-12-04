@@ -20,6 +20,7 @@ from skm.entrypoints.api.routes import MODULE_IDS
 from skm.entrypoints.api.routing import build_route_table
 from skm.modules.access.public import CreateToken, authenticate_token
 from skm.modules.planning import public as planning
+from skm.modules.workspace.public import GetProject, GetWorkspace
 from skm.platform.config.secrets import SecretRef, SecretValue
 from support.pg import clean_test_database as clean_test_database
 from support.pg import pg_session as pg_session
@@ -99,6 +100,11 @@ def test_http_aliases_multisegment_entities_idempotency_replayed_and_query_param
         # 3. Block 2 query params on existing routes (Workspace/Project/Policy dict param)
         ws = http.get(f"/api/v1/workspaces/{exec_side.ws}")
         assert ws.status_code == 200, ws.text
+        by_slug = skm_client.ask(GetWorkspace(slug=ws.json()["slug"]))
+        assert cast("Any", by_slug).workspace_id == exec_side.ws
+        project = http.get(f"/api/v1/projects/{exec_side.proj}").json()
+        by_slugs = skm_client.ask(GetProject(workspace_slug=ws.json()["slug"], project_slug=project["slug"]))
+        assert cast("Any", by_slugs).project_id == exec_side.proj
         ws_both = http.get(f"/api/v1/workspaces/{exec_side.ws}", params={"slug": ws.json()["slug"]})
         assert ws_both.status_code == 422, ws_both.text
         assert ws_both.json()["code"] == "SCHEMA_INVALID"

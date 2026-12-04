@@ -264,39 +264,10 @@ class PostgresEventWriter:
         out: list[EventEnvelope] = []
         with conn.cursor() as cursor:
             cursor.executemany(_INSERT_EVENT, event_rows, returning=True)
-            for envelope in pending:
-                recorded_at = cast("datetime", _returned(cursor.fetchone()))
+            for envelope, result in zip(pending, cursor.results(), strict=True):
+                recorded_at = cast("datetime", _returned(result.fetchone()))
                 out.append(replace(envelope, recorded_at=recorded_at.astimezone(UTC)))
-                if not cursor.nextset():
-                    break
-        if len(out) != len(pending):
-            out = [replace(envelope, recorded_at=out[-1].recorded_at) for envelope in pending]
         return out
-
-    def _insert(self, conn: psycopg.Connection, envelope: EventEnvelope) -> EventEnvelope:
-        row = conn.execute(
-            _INSERT_EVENT,
-            (
-                envelope.id,
-                envelope.workspace_id,
-                envelope.stream_kind,
-                envelope.stream_id,
-                envelope.stream_seq,
-                envelope.workspace_seq,
-                envelope.global_position,
-                envelope.type,
-                envelope.schema_version,
-                envelope.actor_id,
-                envelope.request_id,
-                envelope.correlation_id,
-                envelope.causation_id,
-                envelope.parent_causation_id,
-                to_jsonb(envelope.payload),
-                envelope.occurred_at,
-            ),
-        ).fetchone()
-        recorded_at = cast("datetime", _returned(row))
-        return replace(envelope, recorded_at=recorded_at.astimezone(UTC))
 
     def _destinations(self, envelope: EventEnvelope) -> tuple[str, ...]:
         """Consumers of the type, then exactly one ``sse`` row per workspace event (none per instance one)."""

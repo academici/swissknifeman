@@ -25,6 +25,7 @@ __all__ = [
     "ShallowHome",
     "fingerprint_credentials",
     "paths_overlap",
+    "read_private_credentials",
     "read_wallet_credentials",
     "validate_directory",
     "validate_host_links",
@@ -133,7 +134,7 @@ def _validate_credentials(data: bytes) -> None:
         raise _invalid("provider credentials contain invalid JSON") from None
 
 
-def _read_credentials(path: Path) -> bytes | None:
+def read_private_credentials(path: Path) -> bytes | None:
     try:
         data = _read_bounded(path, private=True)
     except FileNotFoundError:
@@ -147,12 +148,12 @@ def read_wallet_credentials(path: Path) -> bytes | None:
     validate_directory(path.parent)
     failure = None
     try:
-        current = _read_credentials(path)
+        current = read_private_credentials(path)
         if current is not None:
             return current
     except ValidationFailed as exc:
         failure = exc
-    previous = _read_credentials(path.with_name(path.name + ".prev"))
+    previous = read_private_credentials(path.with_name(path.name + ".prev"))
     if previous is None:
         if failure is not None:
             raise failure
@@ -175,14 +176,14 @@ def write_wallet_credentials(path: Path, data: bytes) -> None:
     except OSError:
         # A directory fsync can fail after rename. A partial file is handled on the next read.
         with suppress(OSError, ValidationFailed):
-            if current is not None and _read_credentials(path) == data:
+            if current is not None and read_private_credentials(path) == data:
                 atomic_write(path, current, mode=0o600, private=True)
         raise
 
 
 def _sync_host_links(home: Path, desired: dict[Path, Path]) -> None:
     record = home / _LINK_STATE
-    document = _read_credentials(record)
+    document = read_private_credentials(record)
     existing: dict[Path, Path] = {}
     if document is not None:
         for name, value in cast("dict[str, object]", json.loads(document)).items():
@@ -280,7 +281,7 @@ class ShallowHome:
         if runtime_id == "claude_code":
             config = home / ".claude.json"
             try:
-                _read_credentials(config)
+                read_private_credentials(config)
             except OSError:
                 raise _invalid("invalid isolated Claude configuration") from None
             if not config.exists():
@@ -308,6 +309,6 @@ class ShallowHome:
             return
         session_file = self.session_home / name
         validate_directory(session_file.parent, owned_from=self.session_home)
-        updated = _read_credentials(session_file)
+        updated = read_private_credentials(session_file)
         if updated is not None and updated != original:
             write_wallet_credentials(self.wallet / Path(name).name, updated)

@@ -67,9 +67,14 @@ class _QueryRoute(Route):
             if raw_rev == "current":
                 resolved_path.pop("revision_id")
                 fields["current"] = True
-            elif raw_rev.isdigit() or (raw_rev.startswith("r") and raw_rev[1:].isdigit()):
-                resolved_path.pop("revision_id")
-                fields["revision_no"] = int(raw_rev.lstrip("r"))
+            else:
+                number = raw_rev.removeprefix("r")
+                if number.isascii() and number.isdecimal():
+                    try:
+                        fields["revision_no"] = int(number)
+                    except ValueError as exc:
+                        raise error_for(ErrorCode.SCHEMA_INVALID, "Invalid revision number") from exc
+                    resolved_path.pop("revision_id")
         return super().bind(fields, resolved_path, scalars, **kwargs)
 
 

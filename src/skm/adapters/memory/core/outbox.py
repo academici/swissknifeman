@@ -92,7 +92,9 @@ class MemoryOutboxStore:
         now: datetime,
         after: str | None,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[str, ...]:
+        visibility = CLAIM_TTL if visibility_timeout is None else visibility_timeout
         found: set[str] = set()
         for row in self._core.outbox.values():
             destination = row.destination
@@ -101,7 +103,7 @@ class MemoryOutboxStore:
                 or destination in consumer_ids
                 or _prefix(destination) in prefixes
             )
-            if routable and _due(row, now):
+            if routable and _due(row, now, visibility):
                 found.add(destination)
         ordered = sorted(d for d in found if after is None or d > after)
         return tuple(ordered[: max(limit, 0)])
@@ -170,8 +172,10 @@ class MemoryOutboxStore:
         relay_id: str,
         now: datetime,
         limit: int,
+        visibility_timeout: timedelta | None = None,
     ) -> tuple[OutboxItem, ...]:
         self._core.require_writable()
+        visibility = CLAIM_TTL if visibility_timeout is None else visibility_timeout
         due = sorted(
             (
                 row
@@ -180,7 +184,7 @@ class MemoryOutboxStore:
                 and row.dead_notified_at is None
                 and _prefix(row.destination) in prefixes
                 and row.available_at <= now
-                and _free(row, now)
+                and _free(row, now, visibility)
             ),
             key=lambda row: (row.available_at, row.id),
         )

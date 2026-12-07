@@ -139,6 +139,20 @@ def test_git_runner_version_probe_and_parsing(tmp_path: Path) -> None:
     assert err.value.details == {"found": "2.37.9"}
 
 
+def test_inspector_accepts_vscode_branch_metadata_and_rejects_git_hooks(tmp_path: Path) -> None:
+    root = init_git_repo(tmp_path / "checkout").path
+    config = root / ".git" / "config"
+    original = config.read_text()
+    config.write_text(
+        original + '\n[branch "main"]\n\tmerge = refs/heads/main\n\tvscode-merge-base = origin/main\n'
+    )
+    assert GitRepositoryInspector().observe(str(root)).is_git_checkout
+    config.write_text(config.read_text().replace("[core]", "[core]\n\thooksPath = /tmp/hooks"))
+    with pytest.raises(ValidationFailed) as err:
+        GitRepositoryInspector().observe(str(root))
+    assert err.value.code is ErrorCode.REPOSITORY_UNSAFE
+
+
 def test_git_runner_missing_binary_timeout_and_nonzero_exit(tmp_path: Path) -> None:
     with pytest.raises(CapabilityUnavailable) as missing_err:
         GitRunner(git_binary=str(tmp_path / "no-such-git")).run(tmp_path, ("status",))

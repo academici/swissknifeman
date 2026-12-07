@@ -224,6 +224,21 @@ def test_mcp_secret_refs_and_merged_toml_table_collision_safety() -> None:
         merge_owned_toml('[approval_policy]\nmode = "never"\n', managed_doc, cfg_df.boundary.owned_keys)
 
 
+def test_codex_apply_patch_uses_actual_command_payload() -> None:
+    payload = {
+        **_base_codex_payload("PreToolUse"),
+        "tool_name": "apply_patch",
+        "tool_input": {"command": "*** Begin Patch\n*** Add File: audits/example.txt\n+test\n*** End Patch"},
+    }
+    assert normalize_hook_payload("PreToolUse", payload).paths == ("audits/example.txt",)
+    payload["tool_input"] = {"command": "*** Begin Patch\n*** End Patch"}
+    with pytest.raises(ValidationFailed, match="HOOK_PAYLOAD_INVALID"):
+        normalize_hook_payload("PreToolUse", payload)
+    payload["tool_input"] = {"command": "*** Add File: safe", "input": "*** Add File: .skm/protected"}
+    with pytest.raises(ValidationFailed, match="HOOK_PAYLOAD_INVALID"):
+        normalize_hook_payload("PreToolUse", payload)
+
+
 def test_hook_payload_normalization_and_spec_examples() -> None:
     """All 8 Codex hook events normalize cleanly and match the normative example payloads."""
     target = CodexTarget()
@@ -274,7 +289,6 @@ def test_hook_payload_normalization_and_spec_examples() -> None:
     norm_multi = normalize_hook_payload("PreToolUse", multi_patch)
     assert norm_multi.kind is HookEventKind.PRE_TOOL
     assert norm_multi.paths == ("src/app.py", "tests/test_app.py", "old.py")
-
     # Bash PreToolUse, PostToolUse, PermissionRequest
     bash_pre = normalize_hook_payload(
         "PreToolUse",
@@ -342,6 +356,37 @@ def test_hook_payload_normalization_and_spec_examples() -> None:
     with pytest.raises(ValidationFailed) as exc_inv:
         normalize_hook_payload("PreToolUse", invalid_example)
     assert exc_inv.value.code is ErrorCode.HOOK_PAYLOAD_INVALID
+
+
+def test_codex_hook_events_without_session_start_metadata() -> None:
+    base: dict[str, JsonValue] = {"session_id": "audit", "cwd": "/home/dev/project"}
+    bash = normalize_hook_payload(
+        "PreToolUse",
+        {
+            **base,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git status"},
+        },
+    )
+    assert bash.kind is HookEventKind.PRE_SHELL
+    assert bash.command == "git status"
+    patch = normalize_hook_payload(
+        "PreToolUse",
+        {
+            **base,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "apply_patch",
+            "tool_input": {"input": "*** Begin Patch\n*** Add File: example.txt\n+hello\n*** End Patch"},
+        },
+    )
+    assert patch.paths == ("example.txt",)
+    stop = normalize_hook_payload(
+        "SubagentStop", {**base, "hook_event_name": "SubagentStop", "agent_type": "reviewer"}
+    )
+    assert stop.kind is HookEventKind.SUBAGENT_STOP
+    with pytest.raises(ValidationFailed):
+        normalize_hook_payload("PreToolUse", {**base, "hook_event_name": "PreToolUse", "tool_name": "Bash"})
 
 
 def test_hook_decision_rendering_variants() -> None:

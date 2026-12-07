@@ -257,6 +257,147 @@ def test_generation_ttl_refresh_and_expired_cache_outage(
     assert state.load(str(hook_env.project_id), "claude_code")["generation"] > original_generation
 
 
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_codex_safe_dirs_respects_project_capability_and_cache(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = hook_env
+
+    def setting(level: str, key: str, value: list[str]) -> None:
+        scope = {"level": level}
+        if level == "project":
+            scope["scope_id"] = str(env.project_id)
+        env.client.dispatch(
+            SetValue.from_json({"scope": scope, "key": key, "value": value, "reason": "test hook"}),
+            idempotency_key=env.client.new_idempotency_key(),
+        )
+
+    allowed = "policy.access_capabilities.allowed"
+    granted = "policy.access_capabilities.granted"
+    req = request(env, surface="security.safe_dirs", command="docker ps", target="codex")
+    assert run(env.ctx, req, live=True)["verdict"] == "deny"
+    setting("instance", allowed, ["docker_socket"])
+    assert run(env.ctx, req, live=True)["verdict"] == "deny"
+    setting("project", granted, ["docker_socket"])
+    selector = {"project_id": str(env.project_id), "target": "codex"}
+    assert "capabilities" not in env.client.ask(GetHookPolicy.from_json(selector))
+    policy = env.client.ask(GetHookPolicy.from_json({**selector, "include_capabilities": True}))
+    assert policy["capabilities"] == ["docker_socket"]
+    cache_path = env.ctx.gateways.get(HookState).folder / f"{env.project_id}-codex.json"
+    cached = json.loads(cache_path.read_text())
+    del cached["policy"]["capabilities"]
+    cache_path.write_text(json.dumps(cached))
+    setting("project", granted, [])
+    assert run(env.ctx, req)["verdict"] == "deny"
+    setting("project", granted, ["docker_socket"])
+    assert run(env.ctx, req, live=True)["verdict"] == "none"
+    setting("project", granted, [])
+    assert run(env.ctx, req)["verdict"] == "none"
+    original_time = time.time
+    monkeypatch.setattr(time, "time", lambda: original_time() + 60)
+    assert run(env.ctx, req)["verdict"] == "deny"
+    setting("project", granted, ["docker_socket"])
+    setting("instance", allowed, [])
+    assert run(env.ctx, req, live=True)["verdict"] == "deny"
+    setting("instance", allowed, ["docker_socket"])
+    for command in ("cat .env", "rm -rf ../outside", "php artisan db:wipe"):
+        result = run(
+            env.ctx, request(env, surface="security.safe_dirs", command=command, target="codex"), live=True
+        )
+        assert result["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_heredoc_is_not_silently_accepted(hook_env: Any) -> None:
+    result = run(
+        hook_env.ctx,
+        request(
+            hook_env, surface="security.safe_dirs", command="cat > file <<'EOF'\nhello\nEOF", target="codex"
+        ),
+        live=True,
+    )
+    assert result["verdict"] == "deny"
+    assert result.get("reason_code") == "HOOK_COMMAND_INVALID"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_codex_patch_command_still_blocks_managed_paths(hook_env: Any) -> None:
+    req = request(hook_env, surface="lifecycle.plan_guard", target="codex")
+    req["payload"]["tool_name"] = "apply_patch"
+    req["payload"]["tool_input"] = {
+        "command": "*** Begin Patch\n*** Add File: .skm/protected.txt\n+test\n*** End Patch"
+    }
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    req["surface"] = "security.safe_dirs"
+    for path in ("../outside", ".env"):
+        req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch"
+        assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "none"
+
+    outside = hook_env.checkout_dir.parent / "other-project" / "subdir"
+    outside.mkdir(parents=True)
+    (hook_env.checkout_dir / "link").symlink_to(outside, target_is_directory=True)
+    via_link = hook_env.checkout_dir / "link" / ".." / "file"
+    req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n*** Add File: {via_link}\n+x\n*** End Patch"
+    assert run(hook_env.ctx, req, live=True).get("reason_code") == "HOOK_PATH_INVALID"
+    for header in ("*** Delete File: foreign.txt", "*** Update File: foreign.txt\n*** Move to: moved.txt"):
+        req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n{header}\n*** End Patch"
+        assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    hook_env.client.dispatch(
+        SetValue.from_json(
+            {
+                "scope": {"level": "project", "scope_id": str(hook_env.project_id)},
+                "key": "integrations.permission_profile",
+                "confirmed": True,
+                "value": "observe",
+                "reason": "audit",
+            }
+        ),
+        idempotency_key=hook_env.client.new_idempotency_key(),
+    )
+    req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+@pytest.mark.xfail(strict=True, reason="interactive hooks lack trusted file creation provenance")
+def test_interactive_copy_created_file_can_be_deleted_without_allowing_foreign(hook_env: Any) -> None:
+    root = hook_env.checkout_dir
+    (root / "source").write_text("source")
+    copy = request(hook_env, surface="security.safe_dirs", command="cp source own", target="codex")
+    assert run(hook_env.ctx, copy, live=True)["verdict"] == "none"
+    shutil.copyfile(root / "source", root / "own")
+    own = request(hook_env, surface="security.safe_dirs", command="rm own", target="codex")
+    assert run(hook_env.ctx, own, live=True)["verdict"] == "none"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_interactive_foreign_file_delete_still_denied(hook_env: Any) -> None:
+    (hook_env.checkout_dir / "foreign").write_text("foreign")
+    req = request(hook_env, surface="security.safe_dirs", command="rm foreign", target="codex")
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_copy_event_cannot_claim_file_created_by_other_process(hook_env: Any) -> None:
+    root = hook_env.checkout_dir
+    (root / "source").write_text("identical")
+    req = request(hook_env, surface="security.safe_dirs", command="cp source contested", target="codex")
+    req["payload"]["tool_use_id"] = "copy-race"
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "none"
+    # A concurrent process creates the same content; Codex's post event has no exit status.
+    shutil.copyfile(root / "source", root / "contested")
+    post = {
+        **req,
+        "event_name": "PostToolUse",
+        "payload": {**req["payload"], "hook_event_name": "PostToolUse", "tool_response": ""},
+    }
+    run(hook_env.ctx, post, live=True)
+    deletion = request(hook_env, surface="security.safe_dirs", command="rm contested", target="codex")
+    assert run(hook_env.ctx, deletion, live=True)["verdict"] == "deny"
+
+
 @pytest.mark.usefixtures("git_plumbing")
 def test_managed_state_symlink_and_changelog_gate(hook_env: Any) -> None:
     env = hook_env

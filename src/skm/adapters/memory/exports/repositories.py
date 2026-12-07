@@ -67,16 +67,18 @@ class MemoryVaultNoteRepository:
         if workspace is None or workspace.state != "active" or host is None or host.state != "active":
             return set()
         bound = {
-            binding.repository_id
+            (binding.repository_id, binding.project_id): binding.state
             for binding in ws.bindings.values()
             if binding.workspace_id == workspace_id
             and binding.host_id == host_id
-            and binding.state == "active"
+            and binding.state != "removed"
         }
         return {
             project_id
             for (project_id, _), mount in ws.mounts.items()
-            if mount.repository_id in bound and ws.projects[project_id].state == "active"
+            if ws.projects[project_id].state == "active"
+            and bound.get((mount.repository_id, project_id), bound.get((mount.repository_id, None)))
+            == "active"
         }
 
     def active_checkout(

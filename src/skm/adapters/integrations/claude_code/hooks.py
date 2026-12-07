@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import posixpath
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Final, cast
 
+from skm.adapters.integrations._hook_paths import relative_hook_path
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import ValidationFailed
 from skm.kernel.ids import ProjectId
@@ -48,8 +48,8 @@ CLAUDE_HOOK_EVENTS: Final[tuple[str, ...]] = (
 
 _SURFACE_BINDINGS_ORDER: Final[tuple[tuple[HookSurfaceId, tuple[tuple[str, str | None], ...]], ...]] = (
     (HookSurfaceId.GIT_GUARDRAILS, (("PreToolUse", "Bash"),)),
-    (HookSurfaceId.SAFE_DIRS, (("PreToolUse", "Edit|Write|MultiEdit|Bash"),)),
-    (HookSurfaceId.PLAN_GUARD, (("PreToolUse", "Edit|Write|MultiEdit"),)),
+    (HookSurfaceId.SAFE_DIRS, (("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash"),)),
+    (HookSurfaceId.PLAN_GUARD, (("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"),)),
     (HookSurfaceId.PACK_GUARD, (("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit"),)),
     (HookSurfaceId.CHANGELOG_GATE, (("PreToolUse", "Bash"),)),
     (HookSurfaceId.REVIEW_GATE, (("PreToolUse", "Bash"), ("SubagentStop", None))),
@@ -193,19 +193,6 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def _relativize_path(raw_path: str, cwd: str) -> str:
-    if not cwd or not raw_path.startswith("/"):
-        return raw_path
-    norm_cwd = posixpath.normpath(cwd)
-    norm_path = posixpath.normpath(raw_path)
-    if norm_path == norm_cwd:
-        return "."
-    prefix = "/" if norm_cwd == "/" else f"{norm_cwd}/"
-    if norm_path.startswith(prefix):
-        return norm_path[len(prefix) :]
-    return raw_path
-
-
 def _extract_edit_paths(
     tool_name: str, tool_input: Mapping[str, JsonValue], cwd: str, event_name: str, *, strict: bool
 ) -> tuple[str, ...]:
@@ -214,7 +201,7 @@ def _extract_edit_paths(
     if primary is None and tool_name == "NotebookEdit":
         primary = tool_input.get("notebook_path")
     if isinstance(primary, str) and primary.strip():
-        found.append(_relativize_path(primary, cwd))
+        found.append(relative_hook_path(primary, cwd))
     elif primary is not None:
         raise _invalid_payload(
             f"Claude hook {event_name!r} tool {tool_name!r} has invalid file_path",
@@ -229,7 +216,7 @@ def _extract_edit_paths(
                 if isinstance(item, Mapping):
                     sub_fp = cast("Mapping[str, JsonValue]", item).get("file_path")
                     if isinstance(sub_fp, str) and sub_fp.strip():
-                        rel = _relativize_path(sub_fp, cwd)
+                        rel = relative_hook_path(sub_fp, cwd)
                         if rel not in found:
                             found.append(rel)
 

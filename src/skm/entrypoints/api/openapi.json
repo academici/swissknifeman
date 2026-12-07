@@ -16747,6 +16747,9 @@
         "additionalProperties": false,
         "description": "integrations contract; semantics: the integrations module.",
         "properties": {
+          "include_capabilities": {
+            "type": "boolean"
+          },
           "project_id": {
             "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
           },
@@ -17077,10 +17080,18 @@
         "title": "HookDeliveryView",
         "type": "object"
       },
-      "integrations.view.hook-policy.v1": {
+      "integrations.view.hook-policy.v2": {
         "additionalProperties": false,
         "description": "integrations contract; semantics: the integrations module.",
         "properties": {
+          "capabilities": {
+            "description": "Effective project capabilities when requested by the hook client.",
+            "items": {
+              "$ref": "#/components/schemas/policy.profile.v1/$defs/access_capability"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "changelog": {
             "additionalProperties": false,
             "properties": {
@@ -53810,6 +53821,18 @@
               }
             ]
           },
+          "project_id": {
+            "default": null,
+            "description": "Optional project that selects this checkout for a mounted repository.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "repository_id": {
             "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
           }
@@ -66742,6 +66765,14 @@
             "schema": {
               "$ref": "#/components/schemas/integrations.defs.v1/$defs/TargetId"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_capabilities",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -66749,7 +66780,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/integrations.view.hook-policy.v1"
+                  "$ref": "#/components/schemas/integrations.view.hook-policy.v2"
                 }
               }
             },

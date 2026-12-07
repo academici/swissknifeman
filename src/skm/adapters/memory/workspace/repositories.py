@@ -3,7 +3,8 @@
 Rows are the immutable domain values themselves. The checks PostgreSQL gets from constraints are made here
 too: unique workspace and host names, unique project slug per workspace, unique ``(workspace, canonical
 remote)`` and remote per workspace, unique mount name per project and one primary mount, one live binding
-per ``(host, repository)``, one worker per principal, and optimistic ``row_version`` updates. Composite FKs
+per ``(host, repository, project)`` with an unscoped legacy fallback, one worker per principal, and optimistic
+``row_version`` updates. Composite FKs
 and triggers are not imitated (adapters §2.2): their contract cases run on PostgreSQL only.
 
 Cursors are opaque base64 JSON arrays of text: ``[slug, id]`` for workspaces and projects, ``[name, id]``
@@ -371,21 +372,41 @@ class MemoryCheckoutBindingRepository(_Tables):
             raise _not_found("binding", binding_id)
         return found
 
-    def find(self, host_id: HostId, repository_id: RepositoryId) -> CheckoutBinding | None:
-        return next(
-            (
-                item
-                for item in self._tables.bindings.values()
-                if item.host_id == host_id
-                and item.repository_id == repository_id
-                and item.state is not BindingState.REMOVED
-            ),
-            None,
-        )
+    def find(
+        self,
+        host_id: HostId,
+        repository_id: RepositoryId,
+        *,
+        project_id: ProjectId | None = None,
+        exact: bool = False,
+    ) -> CheckoutBinding | None:
+        matches = [
+            item
+            for item in self._tables.bindings.values()
+            if item.host_id == host_id
+            and item.repository_id == repository_id
+            and item.state is not BindingState.REMOVED
+        ]
+        specific = next((item for item in matches if item.project_id == project_id), None)
+        if specific is not None or exact:
+            return specific
+        return next((item for item in matches if item.project_id is None), None)
 
     def add(self, binding: CheckoutBinding) -> None:
         tables = self._writable()
-        live = self.find(binding.host_id, binding.repository_id)
+        live = self.find(binding.host_id, binding.repository_id, project_id=binding.project_id, exact=True)
+        if live is None:
+            live = next(
+                (
+                    other
+                    for other in tables.bindings.values()
+                    if other.host_id == binding.host_id
+                    and other.repository_id == binding.repository_id
+                    and other.local_locator == binding.local_locator
+                    and other.state is not BindingState.REMOVED
+                ),
+                None,
+            )
         if binding.id in tables.bindings or (live is not None and binding.state is not BindingState.REMOVED):
             raise Conflict(
                 ErrorCode.ALREADY_EXISTS,
@@ -396,7 +417,11 @@ class MemoryCheckoutBindingRepository(_Tables):
 
     def save(self, binding: CheckoutBinding, *, expected_version: int) -> None:
         tables = self._writable()
-        _check_version("binding", self.get(binding.id).row_version, expected_version)
+        current = self.get(binding.id)
+        _check_version("binding", current.row_version, expected_version)
+        identity = ("workspace_id", "project_id", "host_id", "repository_id", "local_locator", "created_at")
+        if any(getattr(current, field) != getattr(binding, field) for field in identity):
+            raise ValueError("binding identity is immutable")
         tables.bindings[binding.id] = binding
 
 

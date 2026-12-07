@@ -1,6 +1,7 @@
 """Native Claude and Gemini hook contracts for P04."""
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -10,10 +11,15 @@ import pytest
 from skm.adapters.checkout_fs.local import LocalCheckoutFs
 from skm.adapters.checkout_fs.user_home import LocalUserHomeReader
 from skm.adapters.integrations.claude_code import hooks as claude
+from skm.adapters.integrations.codex import hooks as codex
+from skm.adapters.integrations.cursor import hooks as cursor
 from skm.adapters.integrations.gemini_cli.target import GeminiCliTarget
+from skm.adapters.integrations.grok import hooks as grok
+from skm.adapters.integrations.registry import default_target_registry
 from skm.kernel.errors import ValidationFailed
+from skm.kernel.json_types import JsonObject
 from skm.modules.integrations.domain.contracts import UserHomeSelector
-from skm.modules.integrations.domain.desired import HostSubscriptionEvent
+from skm.modules.integrations.domain.desired import HostSubscriptionEvent, ProjectionInputs
 from skm.modules.integrations.domain.hook_events import HookClass, HookEventKind, HookSurfaceId
 from skm.modules.integrations.domain.hook_rules import HookDecision, HookMode, HookVerdict
 from skm.modules.integrations.domain.ownership import Ownership
@@ -100,7 +106,7 @@ def test_claude_stop_and_pre_tool_bindings() -> None:
     )
     bound = cast("dict[str, list[dict[str, Any]]]", claude.render_hook_entries(inputs))
     pre = bound["PreToolUse"][0]
-    assert pre["matcher"] == "Edit|Write|MultiEdit|Bash"
+    assert pre["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash"
     assert pre["hooks"][0]["onFailure"] == "block"
     assert "--class workflow" in bound["PostToolUse"][0]["hooks"][0]["command"]
     stop = bound["Stop"][0]["hooks"][0]
@@ -114,3 +120,29 @@ def test_claude_stop_and_pre_tool_bindings() -> None:
         "decision": "block",
         "reason": "guard refused",
     }
+
+
+@pytest.mark.parametrize(
+    ("target", "render"),
+    [
+        (TargetId.CLAUDE_CODE, claude.render_hook_entries),
+        (TargetId.CURSOR, cursor.render_hook_entries),
+        (TargetId.GROK, grok.render_hook_entries),
+        (TargetId.CODEX, codex.render_hook_entries),
+    ],
+)
+@pytest.mark.parametrize(
+    "surface", [HookSurfaceId.SAFE_DIRS, HookSurfaceId.PLAN_GUARD, HookSurfaceId.PACK_GUARD]
+)
+def test_file_guards_publish_the_matchers_they_install(
+    target: TargetId,
+    render: Callable[[ProjectionInputs], dict[str, list[JsonObject]]],
+    surface: HookSurfaceId,
+) -> None:
+    inputs = replace(_inputs(target), hook_modes={surface: HookMode.STRICT}, host_subscription_events=())
+    installed = [
+        (event, group.get("matcher")) for event, groups in render(inputs).items() for group in groups
+    ]
+    cap = default_target_registry().get(target).capabilities().hook_surfaces[surface]
+    declared = cast("list[JsonObject]", cap["bindings"])
+    assert installed == [(binding["event"], binding.get("matcher")) for binding in declared]

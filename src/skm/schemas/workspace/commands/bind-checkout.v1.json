@@ -65,6 +65,18 @@
     },
     "observed_at": {
       "$ref": "urn:skm:kernel:defs:v1#/$defs/timestamp"
+    },
+    "project_id": {
+      "description": "Optional project that selects this checkout for a mounted repository.",
+      "oneOf": [
+        {
+          "$ref": "urn:skm:kernel:defs:v1#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "x-skm-codegen": {

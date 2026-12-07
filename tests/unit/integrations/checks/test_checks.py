@@ -188,6 +188,12 @@ CASES = [
         "warning",
     ),
     (
+        clients.codex_worktree_hooks,
+        replace(CODEX, codex_worktree="compatible"),
+        replace(CODEX, codex_worktree="mismatch"),
+        "error",
+    ),
+    (
         projections.local_settings_gitignored,
         replace(BASE, layers=(layer("local", gitignored=True),)),
         replace(BASE, layers=(layer("local", gitignored=False),)),

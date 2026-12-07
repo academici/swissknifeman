@@ -306,6 +306,7 @@ def test_daemon_down_uses_native_denial(
     code, stdout, stderr = _invoke(environ, target, event)
     assert code == status
     assert "HOOK_BACKEND_UNAVAILABLE" in stdout + stderr
+    assert "journalctl --user -u skm-hookd.service" in stdout + stderr
     assert native_deny in stdout if native_deny else stdout == ""
 
 
@@ -446,6 +447,19 @@ def test_unblockable_event_is_refused(environ: dict[str, str], monkeypatch: pyte
     assert "HOOK_BLOCKING_UNAVAILABLE" in stderr
 
 
+def test_codex_transport_budget_includes_queue_time(
+    environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bootstrap, "monotonic", lambda: 10.0)
+
+    def queued(_environ: object, _request: bytes, *, timeout: float) -> bytes:
+        assert timeout == 8.0
+        return _decision()
+
+    monkeypatch.setattr(bootstrap, "exchange", queued)
+    assert _invoke(environ, "codex", "PreToolUse") == (0, "", "")
+
+
 def test_transport_deadline_produces_native_deny(
     environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -459,6 +473,7 @@ def test_transport_deadline_produces_native_deny(
     assert (code, stderr) == (0, "")
     assert json.loads(stdout)["permission"] == "deny"
     assert "HOOK_BACKEND_UNAVAILABLE" in stdout
+    assert "response deadline exceeded" in stdout
 
 
 @pytest.mark.usefixtures("socket_host")
@@ -479,7 +494,8 @@ def test_daemon_entrypoint_serves_and_unlinks_socket_on_sigterm(environ: dict[st
     finally:
         proc.terminate()
         stdout, stderr = proc.communicate(timeout=5)
-    assert (proc.returncode, stdout, stderr) == (0, b"", b"")
+    assert (proc.returncode, stdout) == (0, b"")
+    assert stderr == b"hookd evaluation failed: PreconditionFailed\n"
     assert not endpoint.exists()
 
 

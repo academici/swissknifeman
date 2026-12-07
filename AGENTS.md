@@ -6,6 +6,19 @@ registrations and fast checks. When `.codegraph/` exists, query CodeGraph in the
 searching or reading code; then read only missing slices.
 Manual slash orchestrators: `/grill-me`, `/to-spec`, `/to-tickets`, `/implement`, `/handoff` ([ADR 0025](docs/adr/0025-integrations-zero-shadowing-and-presets.md), [ADR 0026](docs/adr/0026-local-llm-router.md)).
 
+## Continue authorized work
+
+An incomplete implementation, a failing test, an unsupported first approach, or a request for status is not
+an instruction to stop. After reporting progress, continue the original authorized task: investigate the
+owner module and existing alternatives, implement the next safe step, and run the relevant checks. Do not
+require the owner to say "continue" again and do not present a partial result as the final outcome while
+meaningful authorized work remains. If a security boundary rules out an approach, preserve it and pursue
+another safe design; do not treat the rejection of one design as proof that the task is impossible.
+
+Stop and explain only when the task is complete or a concrete external dependency, missing authority, or
+explicit user instruction actually prevents every remaining authorized step. State the evidence and exact
+unresolved condition; never fabricate verification or weaken security to make progress appear complete.
+
 1. Start with the owning module, its schemas and its tests.
 2. Use [layers and modules](docs/architecture/layers-and-modules.md) for names and boundaries.
 3. Keep changes within the task scope. Preserve other changes and user deletions.

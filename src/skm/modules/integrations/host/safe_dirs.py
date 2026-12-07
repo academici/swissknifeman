@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import posixpath
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from skm.modules.integrations.domain.hook_events import HookEventKind, NormalizedHookEvent
 from skm.modules.integrations.domain.hook_rules import (
@@ -14,6 +14,9 @@ from skm.modules.integrations.domain.hook_rules import (
 )
 
 from .hook_state import HookState
+
+if TYPE_CHECKING:
+    from skm.modules.policy.public import ToolCall
 
 __all__ = ["evaluate_safe_dirs"]
 
@@ -33,40 +36,11 @@ def evaluate_safe_dirs(
     if not posixpath.isabs(cwd):
         return deny("HOOK_PATH_INVALID")
     if event.kind is HookEventKind.PRE_TOOL:
-        if not event.paths:
-            return deny("HOOK_PATH_INVALID")
-        resolved = tuple(state.resolve(path, cwd) for path in event.paths)
-        if not all(path.startswith(root.rstrip("/") + "/") for path in resolved):
-            return deny("HOOK_PATH_INVALID")
-        violation = safe_dirs_violation((*event.paths, *resolved), ())
-        return deny(*violation) if violation else context
-    if event.kind is HookEventKind.PRE_SHELL:
-        return _safe_shell(state, event, root, mount, policy, context, cwd)
-    return context
+        return _safe_files(state, event, root, mount, policy, context, cwd)
+    if event.kind is not HookEventKind.PRE_SHELL:
+        return context
 
-
-def _safe_shell(
-    state: HookState,
-    event: NormalizedHookEvent,
-    root: str,
-    mount: str,
-    policy: dict[str, Any],
-    context: HookPolicyContext,
-    cwd: str,
-) -> HookPolicyContext:
-    from skm.modules.policy.public import (
-        Ask,
-        Deny,
-        EnforcementMode,
-        RunCommand,
-        ScopeRoots,
-        TaskAuthority,
-        check_tool_call,
-        permission_set_from_view,
-    )
-
-    def deny(code: str, message: str | None = None) -> HookPolicyContext:
-        return replace(context, safe_verdict="deny", safe_reason=code, safe_message=message)
+    from skm.modules.policy.public import RunCommand
 
     command = event.command or ""
     try:
@@ -79,19 +53,68 @@ def _safe_shell(
     violation = safe_dirs_violation((*operands, *resolved), words)
     if violation:
         return deny(*violation)
-    permissions = permission_set_from_view(policy["permissions"])
-    result = check_tool_call(
-        permissions,
-        RunCommand(command, cwd),
-        roots=ScopeRoots({mount: root}, None, None, state.home, (), (), frozenset()),
-        facts=state.facts(root),
-        authority=TaskAuthority(None, (), frozenset(), frozenset()),
-        mode=EnforcementMode.INTERACTIVE,
+    return _check_calls(state, (RunCommand(command, cwd),), root, mount, policy, context)
+
+
+def _safe_files(
+    state: HookState,
+    event: NormalizedHookEvent,
+    root: str,
+    mount: str,
+    policy: dict[str, Any],
+    context: HookPolicyContext,
+    cwd: str,
+) -> HookPolicyContext:
+    from skm.modules.policy.public import FileDelete, FileEdit, FileWrite
+
+    if not event.paths:
+        return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
+    resolved = {path: state.resolve(path, cwd) for path in event.paths}
+    if not all(path.startswith(root.rstrip("/") + "/") for path in resolved.values()):
+        return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
+    violation = safe_dirs_violation((*event.paths, *resolved.values()), ())
+    if violation:
+        return replace(context, safe_verdict="deny", safe_reason=violation[0], safe_message=violation[1])
+    file_calls = {"edit": FileEdit, "write": FileWrite, "delete": FileDelete}
+    if event.file_operations:
+        calls = tuple(file_calls[action](resolved[path]) for action, path in event.file_operations)
+    elif event.tool_name is not None and event.tool_name in file_calls:
+        calls = tuple(file_calls[event.tool_name](path) for path in resolved.values())
+    else:
+        return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
+    return _check_calls(state, calls, root, mount, policy, context)
+
+
+def _check_calls(
+    state: HookState,
+    calls: tuple[ToolCall, ...],
+    root: str,
+    mount: str,
+    policy: dict[str, Any],
+    context: HookPolicyContext,
+) -> HookPolicyContext:
+    from skm.modules.policy.public import (
+        Ask,
+        Deny,
+        EnforcementMode,
+        ScopeRoots,
+        check_tool_call,
+        permission_set_from_view,
+        task_authority_from_view,
     )
-    if isinstance(result, Deny):
-        return deny(result.code)
-    if isinstance(result, Ask):
-        if result.rule in {"unsupported_syntax", "unresolved_path"}:
-            return deny("HOOK_COMMAND_INVALID")
-        return replace(context, safe_verdict="ask")
+
+    permissions = permission_set_from_view(policy["permissions"])
+    authority = task_authority_from_view({"capabilities": policy.get("capabilities", [])})
+    roots = ScopeRoots({mount: root}, None, None, state.home, (), (), frozenset())
+    facts = state.facts(root)
+    for call in calls:
+        result = check_tool_call(
+            permissions, call, roots=roots, facts=facts, authority=authority, mode=EnforcementMode.INTERACTIVE
+        )
+        if isinstance(result, Deny):
+            return replace(context, safe_verdict="deny", safe_reason=result.code)
+        if isinstance(result, Ask):
+            if result.rule in {"unsupported_syntax", "unresolved_path"}:
+                return replace(context, safe_verdict="deny", safe_reason="HOOK_COMMAND_INVALID")
+            context = replace(context, safe_verdict="ask")
     return context

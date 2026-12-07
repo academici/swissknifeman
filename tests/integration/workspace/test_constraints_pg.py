@@ -324,7 +324,7 @@ def test_one_live_binding_per_host_and_repository_and_the_locator_checks(tree: T
     _refused(
         tree,
         pgerr.UniqueViolation,
-        "uq_checkout_bindings__host_id_repository_id_live",
+        "uq_checkout_bindings__host_repo_project_live",
         _BINDING,
         (uuid4(), tree.ws_a, tree.host, tree.repo_a, "/src/other", "missing", None, NOW, NOW, NOW),
     )

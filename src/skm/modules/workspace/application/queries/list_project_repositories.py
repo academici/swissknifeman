@@ -34,7 +34,11 @@ def handle(query: ListProjectRepositories, ctx: QueryContext, uow: UnitOfWork) -
 
     def mounted(mount: ProjectMount) -> MountView:
         repository = repositories.get(mount.repository_id)
-        binding = None if query.host_id is None else bindings.find(HostId(query.host_id), repository.id)
+        binding = (
+            None
+            if query.host_id is None
+            else bindings.find(HostId(query.host_id), repository.id, project_id=project.id)
+        )
         visible_locator = locator and (
             ctx.meta.surface is not Surface.API
             or (binding is not None and checkout_id_from_locator(binding.local_locator) is not None)

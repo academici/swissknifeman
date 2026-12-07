@@ -1,12 +1,13 @@
 """PostgreSQL ``CheckoutBindingRepository`` (workspace §4.3, §6, §11; DDL ``0007``).
 
 A binding names a repository of its workspace (composite FK ``(workspace_id, repository_id)``) on a host; at
-most one binding per ``(host, repository)`` is not ``removed`` (partial unique index). ``add`` runs ``ON
+most one binding per ``(host, repository, project)`` is not ``removed`` (partial unique index). An unscoped
+binding is the fallback when no project-specific binding exists. ``add`` runs ``ON
 CONFLICT DO NOTHING``: a taken pair is ``ALREADY_EXISTS`` naming the live binding.
 
-The binding identity ``(id, workspace, host, repository, local_locator)`` is fixed at creation: ``save`` locks
-the row, compares ``row_version`` and writes the state and the observations only; a value that changes the
-identity is refused (``ValueError``). A verification never moves a locator: a moved checkout is a
+The binding identity ``(id, workspace, host, repository, project, local_locator)`` is fixed at creation.
+``save`` locks the row, compares ``row_version`` and writes the state and observations only; identity
+changes are refused (``ValueError``). A verification never moves a locator: a moved checkout is a
 ``mismatched`` observation, a new place is a new binding after the old one is removed. ``local_locator`` is a
 column of this table only; nothing here hands it to an event.
 """
@@ -28,7 +29,7 @@ from skm.adapters.postgres.workspace.mapping import (
 from skm.kernel.clock import Clock
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import Conflict, ValidationFailed
-from skm.kernel.ids import HostId, RepositoryId, WorkspaceId
+from skm.kernel.ids import HostId, ProjectId, RepositoryId, WorkspaceId
 from skm.modules.workspace.domain.checkout_binding import BindingState, CheckoutBinding, CheckoutBindingId
 from skm.modules.workspace.domain.remote_url import NormalizedRemote
 from skm.platform.system_clock import SystemClock
@@ -37,16 +38,23 @@ __all__ = ["PostgresCheckoutBindingRepository"]
 
 _COLUMNS: Final = (
     "SELECT id, workspace_id, host_id, repository_id, local_locator, state, observed_remotes, observed_head, "
-    "last_verified_at, row_version, created_at FROM skm_workspace.checkout_bindings "
+    "last_verified_at, row_version, created_at, project_id FROM skm_workspace.checkout_bindings "
 )
 _GET: Final = _COLUMNS + "WHERE id = %s"
 _LOCKED: Final = _GET + " FOR UPDATE"
-_LIVE: Final = _COLUMNS + "WHERE host_id = %s AND repository_id = %s AND state <> 'removed'"
+_LIVE: Final = _COLUMNS + (
+    "WHERE host_id = %s AND repository_id = %s AND state <> 'removed' "
+    "AND (project_id IS NOT DISTINCT FROM %s::uuid OR (NOT %s AND project_id IS NULL)) "
+    "ORDER BY project_id NULLS LAST LIMIT 1"
+)
+_BY_LOCATOR: Final = _COLUMNS + (
+    "WHERE host_id = %s AND repository_id = %s AND local_locator = %s AND state <> 'removed'"
+)
 _INSERT: Final = """
 INSERT INTO skm_workspace.checkout_bindings
     (id, workspace_id, host_id, repository_id, local_locator, state, observed_remotes, observed_head,
-     last_verified_at, row_version, created_at, updated_at)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+     last_verified_at, row_version, created_at, updated_at, project_id)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT DO NOTHING RETURNING id
 """
 _UPDATE: Final = """
@@ -55,7 +63,7 @@ UPDATE skm_workspace.checkout_bindings
        updated_at = greatest(updated_at, %s)
  WHERE id = %s AND row_version = %s
 """
-_IDENTITY: Final = ("workspace_id", "host_id", "repository_id", "local_locator", "created_at")
+_IDENTITY: Final = ("workspace_id", "host_id", "repository_id", "local_locator", "created_at", "project_id")
 
 
 def _binding(row: Row) -> CheckoutBinding:
@@ -72,6 +80,7 @@ def _binding(row: Row) -> CheckoutBinding:
             last_verified_at=cast("datetime", row[8]),
             row_version=cast("int", row[9]),
             created_at=cast("datetime", row[10]),
+            project_id=None if row[11] is None else ProjectId(cast("UUID", row[11])),
         )
     except (TypeError, ValueError, ValidationFailed) as exc:
         raise damaged("checkout_bindings", row[0], exc) from exc
@@ -88,8 +97,15 @@ class PostgresCheckoutBindingRepository:
             raise not_found("binding", binding_id)
         return _binding(row)
 
-    def find(self, host_id: HostId, repository_id: RepositoryId) -> CheckoutBinding | None:
-        row = run(lambda: self._conn.execute(_LIVE, (host_id, repository_id)).fetchone())
+    def find(
+        self,
+        host_id: HostId,
+        repository_id: RepositoryId,
+        *,
+        project_id: ProjectId | None = None,
+        exact: bool = False,
+    ) -> CheckoutBinding | None:
+        row = run(lambda: self._conn.execute(_LIVE, (host_id, repository_id, project_id, exact)).fetchone())
         return None if row is None else _binding(row)
 
     def add(self, binding: CheckoutBinding) -> None:
@@ -106,9 +122,19 @@ class PostgresCheckoutBindingRepository:
             binding.row_version,
             binding.created_at,
             binding.created_at,
+            binding.project_id,
         )
         if run(lambda: self._conn.execute(_INSERT, params).fetchone()) is None:
-            live = self.find(binding.host_id, binding.repository_id)
+            live = self.find(
+                binding.host_id, binding.repository_id, project_id=binding.project_id, exact=True
+            )
+            if live is None:
+                row = run(
+                    lambda: self._conn.execute(
+                        _BY_LOCATOR, (binding.host_id, binding.repository_id, binding.local_locator)
+                    ).fetchone()
+                )
+                live = None if row is None else _binding(row)
             raise Conflict(
                 ErrorCode.ALREADY_EXISTS,
                 "the repository is already bound on this host",

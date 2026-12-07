@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import posixpath
+import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from skm.adapters.integrations._hook_paths import patch_operations, relative_hook_path
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import ValidationFailed
 from skm.kernel.ids import ProjectId
@@ -22,6 +23,7 @@ from skm.modules.integrations.domain.target import Surface, TargetId
 if TYPE_CHECKING:
     from skm.modules.integrations.domain.contracts import HookOutput, SourceRef
     from skm.modules.integrations.domain.desired import DesiredFile, ProjectionInputs
+    from skm.modules.integrations.domain.hook_events import FileOperation
 
 __all__ = [
     "CODEX_HOOKS_PATH",
@@ -30,6 +32,7 @@ __all__ = [
     "MAX_PROMPT_BYTES",
     "build_hook_command",
     "normalize_hook_payload",
+    "registration_signature",
     "render_hook_decision",
     "render_hook_entries",
     "render_hooks",
@@ -52,7 +55,7 @@ CODEX_HOOK_EVENTS: Final[tuple[str, ...]] = (
 
 _SURFACE_BINDINGS_ORDER: Final[tuple[tuple[HookSurfaceId, tuple[tuple[str, str | None], ...]], ...]] = (
     (HookSurfaceId.GIT_GUARDRAILS, (("PreToolUse", "^Bash$"),)),
-    (HookSurfaceId.SAFE_DIRS, (("PreToolUse", "^Bash$"),)),
+    (HookSurfaceId.SAFE_DIRS, (("PreToolUse", "^Bash$"), ("PreToolUse", "^apply_patch$"))),
     (HookSurfaceId.PLAN_GUARD, (("PreToolUse", "^apply_patch$"),)),
     (HookSurfaceId.PACK_GUARD, (("PreToolUse", "^apply_patch$"),)),
     (HookSurfaceId.CHANGELOG_GATE, (("PreToolUse", "^Bash$"),)),
@@ -79,13 +82,6 @@ _SURFACE_LOOKUP: Final[Mapping[str, HookSurfaceId]] = {
     **{sid.value: sid for sid in HookSurfaceId},
 }
 
-_PATCH_FILE_PREFIXES: Final[tuple[str, ...]] = (
-    "*** Update File:",
-    "*** Add File:",
-    "*** Delete File:",
-    "*** Move to:",
-)
-
 
 def build_hook_command(
     client_event: str,
@@ -111,6 +107,42 @@ def _hook_entry(matcher: str | None, command: str) -> JsonObject:
     if matcher is not None:
         return {"matcher": matcher, "hooks": inner}
     return {"hooks": inner}
+
+
+def registration_signature(document: object, project: ProjectId) -> dict[str, list[str]]:
+    """Compare only complete native groups the renderer can emit for this project."""
+    if not isinstance(document, dict) or set(cast("dict[str, object]", document)) != {"hooks"}:
+        raise ValueError("invalid Codex hook document")
+    hooks = cast("dict[str, object]", document)["hooks"]
+    if not isinstance(hooks, dict):
+        raise ValueError("invalid Codex hooks")
+
+    known: dict[tuple[str, str], str] = {}
+
+    def register(event: str, matcher: str | None, surface: HookSurfaceId, cls: HookClass | None) -> None:
+        command = build_hook_command(event, surface, project, hook_class=cls)
+        group = json.dumps(_hook_entry(matcher, command), sort_keys=True)
+        known[event, group] = group.replace(str(project), "<project>")
+
+    for surface, bindings in _SURFACE_BINDINGS_ORDER:
+        for event, matcher in bindings:
+            register(event, matcher, surface, None)
+    for event, matcher in _SUBSCRIPTION_EVENT_BINDINGS.values():
+        for cls in HookClass:
+            register(event, matcher, HookSurfaceId.SUBSCRIPTIONS, cls)
+    signature: dict[str, list[str]] = {}
+    for event, groups in cast("dict[str, object]", hooks).items():
+        if event not in CODEX_HOOK_EVENTS or not isinstance(groups, list):
+            raise ValueError("invalid Codex hook event")
+        try:
+            signature[event] = [
+                known[event, json.dumps(group, sort_keys=True)] for group in cast("list[object]", groups)
+            ]
+        except KeyError:
+            raise ValueError("unmanaged Codex hook group") from None
+    if not any(signature.values()):
+        raise ValueError("no Codex hooks")
+    return signature
 
 
 def _resolve_modes(
@@ -211,57 +243,6 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def _relativize_path(raw_path: str, cwd: str) -> str:
-    if not cwd or not raw_path.startswith("/"):
-        return raw_path
-    norm_cwd = posixpath.normpath(cwd)
-    norm_path = posixpath.normpath(raw_path)
-    if norm_path == norm_cwd:
-        return "."
-    prefix = "/" if norm_cwd == "/" else f"{norm_cwd}/"
-    if norm_path.startswith(prefix):
-        return norm_path[len(prefix) :]
-    return raw_path
-
-
-def _extract_apply_patch_paths(
-    tool_input: Mapping[str, JsonValue], cwd: str, event_name: str
-) -> tuple[str, ...]:
-    raw_patch = tool_input.get("input")
-    if raw_patch is None:
-        raw_patch = tool_input.get("patch")
-    if not isinstance(raw_patch, str) or not raw_patch.strip():
-        raise _invalid_payload(
-            f"Codex hook {event_name!r} for apply_patch requires non-empty string tool_input.input",
-            event_name=event_name,
-            tool_name="apply_patch",
-        )
-
-    found: list[str] = []
-    for raw_line in raw_patch.splitlines():
-        for prefix in _PATCH_FILE_PREFIXES:
-            if raw_line.startswith(prefix):
-                candidate = raw_line[len(prefix) :].strip()
-                if not candidate or "\x00" in candidate:
-                    raise _invalid_payload(
-                        f"Codex hook {event_name!r} apply_patch header has empty or invalid path",
-                        event_name=event_name,
-                        tool_name="apply_patch",
-                    )
-                rel = _relativize_path(candidate, cwd)
-                if rel not in found:
-                    found.append(rel)
-                break
-
-    if not found:
-        raise _invalid_payload(
-            f"Codex hook {event_name!r} apply_patch payload contains no file headers",
-            event_name=event_name,
-            tool_name="apply_patch",
-        )
-    return tuple(found)
-
-
 def _normalize_tool_event(
     event_name: str,
     raw_tool: str,
@@ -292,10 +273,6 @@ def _normalize_tool_event(
         else HookEventKind.PRE_TOOL
     )
 
-    if raw_tool == "apply_patch":
-        paths = _extract_apply_patch_paths(tool_input, cwd, event_name)
-        return base_kind, "apply_patch", None, paths
-
     if raw_tool in ("Task", "Agent"):
         return base_kind, "task", None, ()
 
@@ -310,8 +287,23 @@ def _normalize_tool_event(
         )
 
     fp = tool_input.get("file_path") or tool_input.get("path")
-    extra_paths = (_relativize_path(fp, cwd),) if isinstance(fp, str) and fp.strip() else ()
+    extra_paths = (relative_hook_path(fp, cwd),) if isinstance(fp, str) and fp.strip() else ()
     return base_kind, raw_tool.lower(), None, extra_paths
+
+
+def _tool_event(
+    event_name: str, raw_tool: str, tool_input: Mapping[str, JsonValue], cwd: str
+) -> tuple[HookEventKind, str, str | None, tuple[str, ...], tuple[FileOperation, ...]]:
+    operations = ()
+    if raw_tool == "apply_patch":
+        try:
+            operations = patch_operations(tool_input, cwd)
+        except ValueError as exc:
+            raise _invalid_payload(str(exc), event_name=event_name, tool_name=raw_tool) from exc
+    kind, norm_tool, command, paths = _normalize_tool_event(event_name, raw_tool, tool_input, cwd)
+    if operations:
+        paths = tuple(dict.fromkeys(path for _, path in operations))
+    return kind, norm_tool, command, paths, operations
 
 
 def normalize_hook_payload(event_name: str, payload: Mapping[str, JsonValue]) -> NormalizedHookEvent:
@@ -329,10 +321,8 @@ def normalize_hook_payload(event_name: str, payload: Mapping[str, JsonValue]) ->
             f"hook_event_name {declared_event!r} does not match invoked event {event_name!r}",
             event_name=event_name,
         )
-    _require_nonempty_str(payload, "model", event_name)
-    _require_nonempty_str(payload, "source", event_name)
-
     if event_name == "SessionStart":
+        _require_nonempty_str(payload, "source", event_name)
         _require_nonempty_str(payload, "permission_mode", event_name)
         return NormalizedHookEvent(
             target=TargetId.CODEX,
@@ -377,9 +367,8 @@ def normalize_hook_payload(event_name: str, payload: Mapping[str, JsonValue]) ->
                 event_name=event_name,
                 field="tool_input",
             )
-        kind, norm_tool, command, paths = _normalize_tool_event(
-            event_name, raw_tool, cast("Mapping[str, JsonValue]", raw_input), cwd
-        )
+        tool_input = cast("Mapping[str, JsonValue]", raw_input)
+        kind, norm_tool, command, paths, operations = _tool_event(event_name, raw_tool, tool_input, cwd)
         return NormalizedHookEvent(
             target=TargetId.CODEX,
             kind=kind,
@@ -388,6 +377,7 @@ def normalize_hook_payload(event_name: str, payload: Mapping[str, JsonValue]) ->
             tool_name=norm_tool,
             command=command,
             paths=paths,
+            file_operations=operations,
             prompt=None,
             stop_status=None,
             raw_event_name=event_name,

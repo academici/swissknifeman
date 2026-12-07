@@ -83,16 +83,5 @@
     "subscriptions",
     "generation",
     "ttl_seconds"
-  ],
-  "x-skm-codegen": {
-    "python": {
-      "module": "skm.modules.integrations.generated.views",
-      "class": "HookPolicyView",
-      "kind": "typeddict"
-    },
-    "typescript": {
-      "file": "integrations.ts",
-      "name": "HookPolicyView"
-    }
-  }
+  ]
 }

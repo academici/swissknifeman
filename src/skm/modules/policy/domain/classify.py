@@ -316,6 +316,42 @@ def _secret_path(path: str, home: str | None) -> bool:
     return any(glob_match(glob, relative) for glob in cc.SECRET_HOME_GLOBS)
 
 
+# procps pgrep takes one regular expression. Its option values can have
+# different roles, in particular -F/--pidfile names an input file.
+_PGREP_VALUE_OPTIONS = frozenset(
+    [
+        "-d",
+        "--delimiter",
+        "-g",
+        "--pgroup",
+        "-G",
+        "--group",
+        "-O",
+        "--older",
+        "-P",
+        "--parent",
+        "-s",
+        "--session",
+        "--signal",
+        "-t",
+        "--terminal",
+        "-u",
+        "--euid",
+        "-U",
+        "--uid",
+        "-F",
+        "--pidfile",
+        "-r",
+        "--runstates",
+        "--cgroup",
+        "--ns",
+        "--nslist",
+        "--env",
+        "--queue",
+    ]
+)
+
+
 class _Shell:
     """Classifies the simple commands of one shell line, tracking ``cd``/``pushd``/``popd``."""
 
@@ -408,6 +444,11 @@ class _Shell:
         self._network(command)
 
     def _arguments(self, command: SimpleCommand) -> None:
+        pattern = None
+        if command.program in {"pgrep", "/bin/pgrep", "/usr/bin/pgrep"}:
+            operands, _ = _options_split(command.words[1:], _PGREP_VALUE_OPTIONS)
+            if len(operands) == 1:
+                pattern = operands[0]
         for word in command.words[1:]:
             value = word.value
             if word.opaque:
@@ -417,6 +458,9 @@ class _Shell:
                 continue
             if any(socket in value for socket in cc.DOCKER_SOCKETS):
                 self.c.hit(OperationName.DOCKER_SOCKET, value, "K13 container engine socket")
+            if word is pattern and not word.glob:
+                # The shell passes this operand literally and pgrep matches it against process names/argv.
+                continue
             if "/" in value or value.startswith(("~", ".")) or _secret_path(value, None):
                 path = self.resolve(word)
                 if path is not None:

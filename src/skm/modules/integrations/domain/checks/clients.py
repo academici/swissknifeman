@@ -132,6 +132,29 @@ def hooks_feature_disabled(ctx: DoctorContext) -> tuple[CheckResult, ...]:
     )
 
 
+def codex_worktree_hooks(ctx: DoctorContext) -> tuple[CheckResult, ...]:
+    if ctx.codex_worktree is None:
+        return ()
+    if ctx.codex_worktree == "compatible":
+        return finding(ctx, "codex.worktree_hooks", "error", "Linked worktree hook compatibility", ())
+    if ctx.codex_worktree == "mismatch":
+        return finding(
+            ctx,
+            "codex.worktree_hooks",
+            "error",
+            "Linked worktree hook compatibility",
+            [(".codex/hooks.json", "Codex loads primary-checkout hooks that differ from this worktree")],
+            hint="Align both SKM hook projections before using this linked worktree in Codex.",
+        )
+    return finding(
+        ctx,
+        "codex.worktree_hooks",
+        "warning",
+        "Linked worktree hook compatibility",
+        [(".codex/hooks.json", "Could not verify the primary-checkout hook projection")],
+    )
+
+
 def check_gemini_cli_target(ctx: DoctorContext) -> tuple[CheckResult, ...]:
     problems: list[tuple[str | None, str]] = [
         (str(layer.get("path")), "Layer is unreadable or invalid JSON")
@@ -162,5 +185,5 @@ def gemini_hooks_disabled(ctx: DoctorContext) -> tuple[CheckResult, ...]:
 
 
 CURSOR_CHECKS = (single_writer_overlap, duplicate_hook_registrations, compat_binding_notice)
-CODEX_CHECKS = (layers_readable, project_overrides_machine_key, hooks_feature_disabled)
+CODEX_CHECKS = (layers_readable, project_overrides_machine_key, hooks_feature_disabled, codex_worktree_hooks)
 GEMINI_CLI_CHECKS = (check_gemini_cli_target, gemini_hooks_disabled)

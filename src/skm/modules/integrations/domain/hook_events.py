@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from .target import TargetId
 
@@ -40,6 +41,10 @@ class HookEventKind(StrEnum):
     PERMISSION_REQUEST = "permission_request"
 
 
+type FileAction = Literal["edit", "write", "delete"]
+type FileOperation = tuple[FileAction, str]
+
+
 @dataclass(frozen=True, slots=True)
 class NormalizedHookEvent:
     target: TargetId
@@ -52,3 +57,4 @@ class NormalizedHookEvent:
     prompt: str | None
     stop_status: str | None
     raw_event_name: str
+    file_operations: tuple[FileOperation, ...] = ()

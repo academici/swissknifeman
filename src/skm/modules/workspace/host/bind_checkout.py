@@ -520,7 +520,7 @@ def bind_checkout(  # noqa: PLR0912, PLR0915
         )
         target_repo_id = RepositoryId(reg_result.repository_id)
 
-    if req.repository_id is None and target_project_id is not None:
+    if target_project_id is not None:
         target_mount_name = _ensure_mounted(
             ctx, target_project_id, target_repo_id, desired_mount_name, req.role, step_keys, transaction
         )
@@ -540,14 +540,10 @@ def bind_checkout(  # noqa: PLR0912, PLR0915
                 observed_head=observed.head,
                 observed_dirty=observed.dirty,
                 observed_at=observed.observed_at,
+                project_id=target_project_id,
             ),
         ),
     )
-    if req.repository_id is not None and target_project_id is not None:
-        target_mount_name = _ensure_mounted(
-            ctx, target_project_id, target_repo_id, desired_mount_name, req.role, step_keys, transaction
-        )
-
     if transaction is not None:
         if bind_result.state != "active":
             raise PreconditionFailed(ErrorCode.CHECKOUT_MISMATCH, "Project refused the observed checkout")

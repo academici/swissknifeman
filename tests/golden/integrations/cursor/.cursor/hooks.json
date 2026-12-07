@@ -19,7 +19,7 @@
     "preToolUse": [
       {
         "command": "skm-hook preToolUse --target cursor --surface lifecycle.pack_guard --project 01928f6e-7a3b-7c41-9d2e-5b8a1f3c4d60",
-        "matcher": "^(Write|Delete|Task|MCP:.*)$"
+        "matcher": "^(Edit|Write|Delete|Task|MCP:.*)$"
       }
     ]
   }

@@ -1070,6 +1070,44 @@ def test_a_nested_unix_socket_inside_a_mount_source_is_never_mounted(tmp_path: P
     assert f"src={work}," in " ".join(argv)
 
 
+def test_uninspectable_mount_entry_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = work_dir(tmp_path)
+    unreadable = work / "uninspectable"
+    unreadable.touch()
+    backend = container_backend(tmp_path, FakeDocker())
+    real_stat = os.stat
+
+    def stat_entry(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if path == str(unreadable):
+            raise PermissionError("test mount entry")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_entry)
+    error = refusal(backend, Spec(work))
+    assert error.details["reason"] == "forbidden_mount"
+    assert error.details["exposes"] == str(unreadable)
+
+
+def test_mount_is_refused_when_a_discovered_directory_cannot_be_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = work_dir(tmp_path)
+    directory = work / "transient"
+    directory.mkdir()
+    backend = container_backend(tmp_path, FakeDocker())
+    real_scandir = os.scandir
+
+    def scan(path: Any) -> Any:
+        if path == str(directory):
+            raise FileNotFoundError(path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scan)
+    error = refusal(backend, Spec(work))
+    assert error.details["reason"] == "forbidden_mount"
+    assert error.details["exposes"] == str(directory)
+
+
 def test_the_socket_of_docker_host_is_never_mounted(tmp_path: Path) -> None:
     daemon_dir = tmp_path / "custom"
     daemon_dir.mkdir()

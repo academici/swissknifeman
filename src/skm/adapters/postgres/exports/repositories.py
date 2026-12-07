@@ -39,32 +39,29 @@ _GET = "SELECT * FROM skm_exports.vault_notes WHERE id = %s"
 _LOCK = "SELECT * FROM skm_exports.vault_notes WHERE id = %s FOR UPDATE"
 _BY_EVENT = "SELECT * FROM skm_exports.vault_notes WHERE event_id = %s AND kind = %s"
 _CHECKOUT = """
-SELECT p.id FROM skm_workspace.checkout_bindings AS b
-JOIN skm_workspace.hosts AS h ON h.id = b.host_id AND h.state = 'active'
-JOIN skm_workspace.workspaces AS w ON w.id = b.workspace_id AND w.state = 'active'
-JOIN skm_workspace.project_repositories AS m
-    ON m.workspace_id = b.workspace_id AND m.repository_id = b.repository_id
-JOIN skm_workspace.projects AS p
-    ON p.workspace_id = m.workspace_id AND p.id = m.project_id AND p.state = 'active'
-WHERE b.workspace_id = %(workspace)s AND b.host_id = %(host)s AND b.state = 'active'
+SELECT m.project_id FROM skm_workspace.project_repositories AS m
+JOIN skm_workspace.hosts AS h ON h.id = %(host)s AND h.state = 'active'
+JOIN skm_workspace.workspaces AS w ON w.id = m.workspace_id AND w.state = 'active'
+JOIN skm_workspace.projects AS p ON p.id = m.project_id AND p.state = 'active'
+JOIN LATERAL (
+    SELECT b.state FROM skm_workspace.checkout_bindings AS b
+    WHERE b.repository_id = m.repository_id AND b.host_id = h.id AND b.state <> 'removed'
+      AND (b.project_id = m.project_id OR b.project_id IS NULL)
+    ORDER BY b.project_id NULLS LAST LIMIT 1
+) AS binding ON binding.state = 'active'
+WHERE m.workspace_id = %(workspace)s
 """
-_ACTIVE_CHECKOUT = _CHECKOUT + " AND (%(project)s::uuid IS NULL OR p.id = %(project)s) LIMIT 1"
-_PENDING = """
-WITH eligible_projects AS (
-    SELECT p.id FROM skm_workspace.checkout_bindings AS b
-    JOIN skm_workspace.hosts AS h ON h.id = b.host_id AND h.state = 'active'
-    JOIN skm_workspace.workspaces AS w ON w.id = b.workspace_id AND w.state = 'active'
-    JOIN skm_workspace.project_repositories AS m
-        ON m.workspace_id = b.workspace_id AND m.repository_id = b.repository_id
-    JOIN skm_workspace.projects AS p
-        ON p.workspace_id = m.workspace_id AND p.id = m.project_id AND p.state = 'active'
-    WHERE b.workspace_id = %(workspace)s AND b.host_id = %(host)s AND b.state = 'active'
+_ACTIVE_CHECKOUT = _CHECKOUT + " AND (%(project)s::uuid IS NULL OR m.project_id = %(project)s) LIMIT 1"
+_PENDING = (
+    "WITH eligible_projects AS ("  # noqa: S608 -- composed only from fixed SQL literals
+    + _CHECKOUT
+    + """
 ), candidate_keys AS MATERIALIZED (
     SELECT n.created_at, n.id FROM skm_exports.vault_notes AS n
     WHERE n.workspace_id = %(workspace)s AND n.state = 'pending'
         AND COALESCE(n.requeued_at, n.created_at) > %(cutoff)s
         AND (%(at)s::timestamptz IS NULL OR (n.created_at, n.id) > (%(at)s, %(id)s))
-        AND n.project_id IN (SELECT id FROM eligible_projects)
+        AND n.project_id IN (SELECT project_id FROM eligible_projects)
         AND NOT EXISTS (
             SELECT 1 FROM skm_exports.vault_note_writes AS r
             WHERE r.note_id = n.id AND r.vault_id = %(vault)s AND r.generation = n.generation
@@ -77,6 +74,7 @@ SELECT n.*, EXISTS (SELECT 1 FROM candidate_keys OFFSET %(limit)s) AS has_more
 FROM page_keys AS page JOIN skm_exports.vault_notes AS n ON n.id = page.id
 ORDER BY page.created_at, page.id
 """
+)
 _LIST = """
 SELECT * FROM skm_exports.vault_notes
 WHERE project_id = %(project)s

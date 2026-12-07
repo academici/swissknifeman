@@ -128,6 +128,7 @@
 | `src/skm/schemas/integrations/views/hook-deliveries.v1.json` | urn:skm:integrations:view:hook-deliveries:v1 | P00.04.e → P10.01.b |
 | `src/skm/schemas/integrations/views/hook-delivery.v1.json` | urn:skm:integrations:view:hook-delivery:v1 | P00.04.e → P10.01.b |
 | `src/skm/schemas/integrations/views/hook-policy.v1.json` | urn:skm:integrations:view:hook-policy:v1 | P00.04.e → P10.01.b |
+| `src/skm/schemas/integrations/views/hook-policy.v2.json` | urn:skm:integrations:view:hook-policy:v2 | P10.01.b |
 | `src/skm/schemas/integrations/views/hook-subscription.v1.json` | urn:skm:integrations:view:hook-subscription:v1 | P00.04.e → P10.01.b |
 | `src/skm/schemas/integrations/views/projection-summary.v1.json` | urn:skm:integrations:view:projection-summary:v1 | P00.04.e → P10.01.b |
 | `src/skm/schemas/integrations/views/projections.v1.json` | urn:skm:integrations:view:projections:v1 | P00.04.e → P10.01.b |

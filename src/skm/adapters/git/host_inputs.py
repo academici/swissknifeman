@@ -203,6 +203,7 @@ _ALLOWED = {
     },
     "extensions": {"objectformat", "worktreeconfig"},
 }
+_ALLOWED_BRANCH_KEYS = frozenset({"remote", "merge", "vscode-merge-base"})
 
 
 def read_metadata(path: Path) -> bytes:
@@ -247,7 +248,7 @@ def _fast_validate_git_config(text: str) -> bool:
             if "tagopt" in keys and mapping["tagopt"] not in {"--no-tags", "--tags"}:
                 return False
             continue
-        if section.startswith('branch "') and section.endswith('"') and keys <= {"remote", "merge"}:
+        if section.startswith('branch "') and section.endswith('"') and keys <= _ALLOWED_BRANCH_KEYS:
             continue
         return False
     return True
@@ -282,7 +283,7 @@ def validate_config(path: Path) -> None:
                 if "tagopt" in keys and parser[section]["tagopt"] not in {"--no-tags", "--tags"}:
                     raise ValueError("untrusted remote tag option")
                 continue  # URLs are inert data; network calls have a separate host policy.
-            if section.startswith('branch "') and section.endswith('"') and keys <= {"remote", "merge"}:
+            if section.startswith('branch "') and section.endswith('"') and keys <= _ALLOWED_BRANCH_KEYS:
                 continue
             raise ValueError("config directive is outside the data-only allowlist")
         if parser.defaults():

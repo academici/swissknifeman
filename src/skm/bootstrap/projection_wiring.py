@@ -156,6 +156,11 @@ class _ManagedProjectionCheckouts:
 
         return sync(self.context, {"scope": "project", "scope_id": str(project_id)})
 
+    def codex_worktree_compatibility(self, project_id: ProjectId, root: Path) -> str | None:
+        from skm.bootstrap._codex_worktree import worktree_projection_status
+
+        return worktree_projection_status(self.context, project_id, root)
+
     def require_apply(self, project_id: ProjectId) -> None:
         from skm.modules.access.public import WhoAmI, WhoAmIView
 

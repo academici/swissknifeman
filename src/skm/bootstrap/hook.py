@@ -362,6 +362,7 @@ def hook_context(
             gateways=GatewayTable({}, kind="host_gateway"),
             host_id=host_id,
             config=config,
+            instance_id=bootstrap.instance_id,
             log=get_logger("entrypoints.hook"),
             cancel=CancelSource().token,
         )
@@ -518,6 +519,8 @@ def evaluate_native(
     after_output: list[Callable[[], None]] | None = None,
     embedded_app: Callable[[BootstrapConfig], App] | None = None,
 ) -> dict[str, Any]:
+    from skm.bootstrap._codex_worktree import linked_worktree_root, worktree_hook_args
+
     if active_stop(args, raw):
         return evaluate(args, io.BytesIO(raw), unavailable_context(), live=live)
     started = monotonic()
@@ -553,7 +556,8 @@ def evaluate_native(
                 session_wake=session_wake,
                 embedded_app=embedded_app,
             ) as context:
-                result = evaluate(args, io.BytesIO(raw), context, live=live)
+                resolved_args = worktree_hook_args(context, args, linked_worktree_root(args, raw))
+                result = evaluate(resolved_args, io.BytesIO(raw), context, live=live)
                 if args.surface == "custom.subscriptions":
                     drain_context = context
     except Exception:
@@ -610,14 +614,29 @@ def _cached_context(
     policy, snapshot = state.load_with_snapshot(args.project, args.target)
     if policy is None or snapshot is None or str(bootstrap.host_id) != snapshot["host_id"]:
         return None
+    from skm.kernel.errors import SkmError
+
     context = unavailable_context()
+    event = _HookTargets().get(args.target).normalize_hook_payload(args.event_name, json.loads(raw))
+    location = snapshot["checkout"]
+    root = location["local_locator"]
+    if bootstrap.installation_id is not None and not event.cwd:
+        return None
+    try:
+        # A project may have several mounts. Only reuse the saved mount for its own checkout.
+        state.checkout(
+            root,
+            event.cwd or root,
+            args.project,
+            str(location["binding_id"]),
+            str(location["repository_id"]),
+            snapshot["mount"],
+        )
+    except (OSError, ValueError, SkmError):
+        return None
     if args.surface == "lifecycle.review_gate" and policy["hook_modes"].get("review_gate", "strict") != "off":
         from skm.modules.integrations.domain.hook_rules import commit_message
-        from skm.modules.integrations.domain.target import TargetId
-        from skm.modules.integrations.ports import IntegrationTargetRegistry
 
-        adapter = context.gateways.get(IntegrationTargetRegistry).get(TargetId(args.target))
-        event = adapter.normalize_hook_payload(args.event_name, json.loads(raw.decode("utf-8")))
         if commit_message(event.command or "") is not None:
             return None  # receipts are always live, even with a valid policy cache
 

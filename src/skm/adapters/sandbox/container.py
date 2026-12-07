@@ -166,23 +166,30 @@ def _mount_path(path: Path | str, what: str, profile: str = "container") -> str:
 
 def _holds_socket(source: str) -> str | None:
     try:
-        if stat.S_ISSOCK(os.stat(source).st_mode):
-            return source
-        pending = [source] if os.path.isdir(source) else []
-        while pending:
-            with os.scandir(pending.pop()) as entries:
+        mode = os.stat(source).st_mode
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return source
+    if stat.S_ISSOCK(mode):
+        return source
+    pending = [source] if stat.S_ISDIR(mode) else []
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
                 for entry in entries:
                     try:
                         if stat.S_ISSOCK(os.stat(entry.path).st_mode):
                             return entry.path
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
-                    except OSError:
+                    except FileNotFoundError:
                         continue
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return source
+                    except OSError:
+                        return entry.path
+        except OSError:
+            return directory
     return None
 
 

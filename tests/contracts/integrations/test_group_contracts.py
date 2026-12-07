@@ -482,8 +482,13 @@ def test_canonical_schema_paths_and_codegen_assignments() -> None:
     assignments = {}
     for urn, schema in OWNED.items():
         parts = urn.split(":")
-        tail = f"{parts[3]}.v1.json" if len(parts) == 5 else f"{directories[parts[3]]}/{parts[4]}.v1.json"
+        name = f"{parts[-2]}.{parts[-1]}.json"
+        tail = name if len(parts) == 5 else f"{directories[parts[3]]}/{name}"
         assert (ROOT / "src/skm/schemas" / parts[2] / tail).exists()
+        if urn == "urn:skm:integrations:view:hook-policy:v1":
+            assert "x-skm-codegen" not in schema
+            assert "x-skm-codegen" in OWNED["urn:skm:integrations:view:hook-policy:v2"]
+            continue
         if urn in handwritten and "x-skm-codegen" not in schema:
             continue
         py = schema["x-skm-codegen"]["python"]

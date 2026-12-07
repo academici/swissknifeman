@@ -16,15 +16,18 @@ bindings = [{ event = "beforeShellExecution", matcher = "\\bgit\\b" }]
 
 [hook_surfaces."security.safe_dirs"]
 class = "enforcement"
-bindings = [{ event = "beforeShellExecution" }]
+bindings = [
+  { event = "beforeShellExecution" },
+  { event = "preToolUse", matcher = "^(Edit|Write|Delete)$" },
+]
 
 [hook_surfaces."lifecycle.plan_guard"]
 class = "enforcement"
-bindings = [{ event = "preToolUse", matcher = "^(Write|Delete)$" }]
+bindings = [{ event = "preToolUse", matcher = "^(Edit|Write|Delete)$" }]
 
 [hook_surfaces."lifecycle.pack_guard"]
 class = "enforcement"
-bindings = [{ event = "preToolUse", matcher = "^(Write|Delete|Task|MCP:.*)$" }]
+bindings = [{ event = "preToolUse", matcher = "^(Edit|Write|Delete|Task|MCP:.*)$" }]
 
 [hook_surfaces."lifecycle.changelog_gate"]
 class = "enforcement"
@@ -54,7 +57,7 @@ session_start = { event = "sessionStart" }
 session_end = { event = "sessionEnd" }
 pre_shell = { event = "beforeShellExecution" }
 post_shell = { event = "afterShellExecution" }
-pre_tool = { event = "preToolUse", matcher = "^(Write|Delete|Task|MCP:.*)$" }
+pre_tool = { event = "preToolUse", matcher = "^(Edit|Write|Delete|Task|MCP:.*)$" }
 subagent_stop = { event = "subagentStop", loop_limit = 3 }
 stop = { event = "stop", loop_limit = 3 }
 

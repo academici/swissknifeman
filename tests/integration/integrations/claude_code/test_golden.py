@@ -290,12 +290,6 @@ def test_render_and_merge_match_golden_tree_byte_for_byte() -> None:
         settings_df.boundary.owned_keys,
     ).encode("utf-8")
     expected_settings = json.loads((GOLDEN_DIR / ".claude/settings.json").read_bytes())
-    safe_dirs = next(
-        group
-        for group in expected_settings["hooks"]["PreToolUse"]
-        if any("security.safe_dirs" in hook["command"] for hook in group["hooks"])
-    )
-    safe_dirs["matcher"] = "Edit|Write|MultiEdit|Bash"
     assert json.loads(merged_settings) == expected_settings
 
     local_df = by_path[".claude/settings.local.json"]

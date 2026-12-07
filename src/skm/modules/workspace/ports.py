@@ -104,9 +104,14 @@ class HostRepository(Protocol):
 class CheckoutBindingRepository(Protocol):
     def get(self, binding_id: CheckoutBindingId) -> CheckoutBinding: ...
     def find(
-        self, host_id: HostId, repository_id: RepositoryId
+        self,
+        host_id: HostId,
+        repository_id: RepositoryId,
+        *,
+        project_id: ProjectId | None = None,
+        exact: bool = False,
     ) -> CheckoutBinding | None: ...  # state ≠ removed
-    def add(self, binding: CheckoutBinding) -> None: ...  # ALREADY_EXISTS (host, repo) среди не-removed
+    def add(self, binding: CheckoutBinding) -> None: ...  # ALREADY_EXISTS (host, repo, project) среди live
     def save(self, binding: CheckoutBinding, *, expected_version: int) -> None: ...
 
 

@@ -41,6 +41,7 @@ from skm.modules.integrations.ports import (
     HostCommandRunner,
     IntegrationTarget,
     IntegrationTargetRegistry,
+    LocalCheckoutProjections,
     UserHomeReader,
 )
 from skm.modules.workspace.public import marker_from_document
@@ -357,6 +358,13 @@ def doctor_context(
     drift_paths: tuple[str, ...] = (),
 ) -> DoctorContext:
     layers = read_layers(ctx, adapter, fs)
+    codex_worktree = None
+    if inputs.target is TargetId.CODEX and ctx.gateways.has(LocalCheckoutProjections):
+        local = ctx.gateways.get(LocalCheckoutProjections)
+        try:
+            codex_worktree = local.codex_worktree_compatibility(inputs.project_id, fs.root)
+        except (OSError, ValueError, SkmError):
+            codex_worktree = "unavailable"
     directories: dict[str, bool | None] = {}
     for path in strings(mapping(effective_settings(layers).get("permissions")).get("additionalDirectories")):
         try:
@@ -449,6 +457,7 @@ def doctor_context(
         checkout_marker=_checkout_marker(
             fs, inputs.project_id, workspace_id, repository_id, mount, ctx.instance_id
         ),
+        codex_worktree=codex_worktree,
         enforcement_enabled=any(inputs.hook_modes.get(surface) is HookMode.STRICT for surface in ENFORCEMENT),
         hygiene=_hygiene(ctx, fs, layers, trust, subscription_facts),
     )

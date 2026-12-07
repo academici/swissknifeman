@@ -24,7 +24,7 @@ from skm.modules.integrations.generated.queries import get_hook_policy_from_json
 from skm.modules.integrations.generated.settings import IntegrationsSettings
 from skm.modules.integrations.generated.views import hook_policy_view_from_json
 from skm.modules.integrations.ports import ProjectionRepository
-from skm.modules.policy.public import effective_permissions, permission_set_to_view
+from skm.modules.policy.public import effective_permissions, permission_set_to_view, task_authority
 from skm.modules.workspace import public as workspace
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class GetHookPolicy(dict[str, Any]):
 
 
 class HookPolicyView(dict[str, Any]):
-    SCHEMA_URN = "urn:skm:integrations:view:hook-policy:v1"
+    SCHEMA_URN = "urn:skm:integrations:view:hook-policy:v2"
 
     @classmethod
     def from_json(cls, data: Any) -> HookPolicyView:
@@ -104,10 +104,15 @@ def handle(query: GetHookPolicy, ctx: QueryContext, uow: UnitOfWork) -> HookPoli
     generation = ctx.config.generation
     paired = (generation + version) * (generation + version + 1) // 2 + version
     suffixes = cast("list[str]", ctx.config.get("planning.validation.code_suffixes"))
+    capabilities: dict[str, list[str]] = {}
+    if query.get("include_capabilities"):
+        authority = task_authority(ctx.config, write_scope=None, change_hints=())
+        capabilities = {"capabilities": sorted(cap.value for cap in authority.capabilities)}
     return HookPolicyView.from_json(
         {
             "hook_modes": {key: value.value for key, value in settings.hooks.mode.items()},
             "permissions": permission_set_to_view(perms),
+            **capabilities,
             "reserved_paths": [".skm/**"],
             "managed_file_paths": sorted(repo.managed_file_paths(project, target)),
             "changelog": {

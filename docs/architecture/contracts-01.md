@@ -412,6 +412,8 @@
 | `src/skm/bootstrap/composition.py` | App, build_app, build_cli_app, CompositionOverrides (test-only), KNOWN_SCHEMA_VERSION, invocation_from_json; P02.08.a builds only the transient memory composition, production without overrides answers CAPABILITY_UNAVAILABLE; P02.08.b always adds the `DoctorRunner` adapter (the reports `App.doctor`, a `DoctorCheckCollector` over the `doctor_checks` of the enabled manifests and the platform, recorded host-side, with the restart observation of the app's `ConfigLoader` beneath them) to the control-plane gateway table (supplied test entries take precedence) | P00.04.f → P02.08.a → P03.03.c → P04.02.c → P01.10 → P06.03.c → P09.03 → P09.04.d → P09.09.a → P11.04.a → P15.01.b |
 | `src/skm/bootstrap/api_startup.py` | restricted_api_process: database-free API status startup | P11.01.a |
 | `src/skm/bootstrap/doctor.py` | DoctorContext, DoctorCheckSpec, DoctorCheckRegistry, DoctorCheckCollector, RestartPendingKey, ServingProcessObservation, ServingProcessObserver | P00.04.f → P01.09.a → P02.08.b |
+| `src/skm/adapters/integrations/_hook_paths.py` | Native hook path and patch operation decoding | P10.05.a |
+| `src/skm/bootstrap/_codex_worktree.py` | Verified Codex linked-worktree hook routing | P10.05.a → I-09.2c |
 | `src/skm/bootstrap/hook.py` | Native hook client and evaluator composition | P00.04.f → P10.05.a → P10.05.b → I-09.2c |
 | `src/skm/bootstrap/hookd.py` | Protected native hook request routing and daemon composition | P10.05.a → I-09.2c |
 | `src/skm/bootstrap/checkout_operations.py` | Local checkout resolution and durable bind and verify against a pinned project | P04.05 → SKM 0.1.0 A02 |

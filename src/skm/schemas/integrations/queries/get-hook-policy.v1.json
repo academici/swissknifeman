@@ -11,6 +11,9 @@
     },
     "target": {
       "$ref": "urn:skm:integrations:defs:v1#/$defs/TargetId"
+    },
+    "include_capabilities": {
+      "type": "boolean"
     }
   },
   "required": [

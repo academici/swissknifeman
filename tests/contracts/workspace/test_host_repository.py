@@ -1,9 +1,9 @@
 """HostRepository and CheckoutBindingRepository: one contract over memory and PostgreSQL (workspace §6, §11).
 
 memory ∥ pg: hosts round trip, unique name, ``touch`` only moves ``last_seen_at`` forward and keeps
-``row_version``, keyset ``(name, id)``. Bindings: one live binding per ``(host, repository)`` (a removed one
-frees the pair), compare-and-set ``save``; a verification after the checkout moved is ``mismatched`` and never
-moves the locator (WORKSPACE-01: the binding identity is ``(binding, host, repository, locator)``);
+``row_version``, keyset ``(name, id)``. Bindings: one live binding per ``(host, repository, project)``
+(a removed one frees the slot), compare-and-set ``save``; a moved checkout is ``mismatched`` and never
+moves the locator (WORKSPACE-01: the binding identity includes project and locator);
 ``local_locator`` is never part of a committed event and is listed only for ``checkout.read_locator``.
 PostgreSQL only: ``save`` refuses a value that changes the binding identity.
 """
@@ -15,7 +15,7 @@ import pytest
 
 from contracts.workspace.harness import Side
 from skm.kernel.error_codes import ErrorCode
-from skm.kernel.errors import Conflict, NotFound, ValidationFailed
+from skm.kernel.errors import Conflict, NotFound, PreconditionFailed, ValidationFailed
 from skm.kernel.ids import HostId, RepositoryId, ScopeId
 from skm.modules.access.public import Role
 from skm.modules.workspace.domain.checkout_binding import BindingState, CheckoutBindingId, remove
@@ -173,6 +173,92 @@ def test_one_live_binding_per_host_and_repository_and_a_removed_one_frees_it(sid
         found = bindings.find(host, app)
         assert found is not None
         assert (found.id, found.local_locator) == (duplicate.id, "/elsewhere/app")
+
+
+def test_project_checkout_does_not_replace_legacy_binding(side: Side) -> None:
+    ws = side.workspace("project-bindings")
+    host = side.host("shared-host")
+    repo = side.repository(ws)
+    first = side.project(ws, "first")
+    second = side.project(ws, "second")
+    for project in (first, second):
+        side.run(AttachRepository(project_id=project, repository_id=repo, mount_name="main", role="primary"))
+    old_binding = _bind(side, repo, host)
+    other_path = "/home/dev/src/second-checkout"
+    new = side.run(
+        BindCheckout(
+            repository_id=repo,
+            host_id=host,
+            project_id=second,
+            local_locator=other_path,
+            observed_toplevel=other_path,
+            observed_remotes=("github.com/acme/app",),
+            observed_head=HEAD,
+            observed_dirty=False,
+            observed_at=side.clock.now(),
+        )
+    )
+    with pytest.raises(Conflict) as occupied:
+        side.run(
+            BindCheckout(
+                repo,
+                host,
+                other_path,
+                other_path,
+                ("github.com/acme/app",),
+                HEAD,
+                False,
+                side.clock.now(),
+                project_id=first,
+            )
+        )
+    assert occupied.value.details["binding_id"] == str(new.binding_id)
+    first_view = side.ask(ResolveCheckout(project_id=first, mount_name="main", host_id=host))
+    second_view = side.ask(ResolveCheckout(project_id=second, mount_name="main", host_id=host))
+    assert first_view.binding_id == old_binding
+    assert second_view.binding_id == new.binding_id
+    assert second_view.local_locator == other_path
+    listing = side.ask(ListProjectRepositories(project_id=second, host_id=host))
+    assert listing.items[0].binding.binding_id == new.binding_id
+    with pytest.raises(Conflict):
+        side.run(
+            BindCheckout(
+                repository_id=repo,
+                host_id=host,
+                project_id=second,
+                local_locator="/home/dev/src/another-checkout",
+                observed_toplevel="/home/dev/src/another-checkout",
+                observed_remotes=("github.com/acme/app",),
+                observed_head=HEAD,
+                observed_dirty=False,
+                observed_at=side.clock.now(),
+            )
+        )
+
+
+def test_project_checkout_must_belong_to_mounted_repository(side: Side) -> None:
+    ws = side.workspace("valid")
+    foreign_ws = side.workspace("foreign")
+    host = side.host("host")
+    repo = side.repository(ws)
+    not_mounted = side.project(ws, "unmounted")
+    foreign = side.project(foreign_ws, "foreign")
+    for project in (not_mounted, foreign):
+        with pytest.raises(PreconditionFailed) as err:
+            side.run(
+                BindCheckout(
+                    repository_id=repo,
+                    host_id=host,
+                    project_id=project,
+                    local_locator=LOCATOR,
+                    observed_toplevel=LOCATOR,
+                    observed_remotes=("github.com/acme/app",),
+                    observed_head=HEAD,
+                    observed_dirty=False,
+                    observed_at=side.clock.now(),
+                )
+            )
+        assert err.value.code is ErrorCode.CHECKOUT_MISMATCH
 
 
 def test_verification_never_moves_the_locator_and_bumps_the_row_version(side: Side) -> None:

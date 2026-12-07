@@ -278,6 +278,21 @@ def test_k12_a_wide_glob_is_no_secret(run, command: str) -> None:
     assert Op.SECRETS_ACCESS not in ops(run(sh(command)))
 
 
+@pytest.mark.parametrize(
+    ("command", "secret"),
+    [
+        ("pgrep -af '^/.*example-worker run-browser'", False),
+        ("pgrep -af 'browser/run[.]mjs'", False),
+        ("pgrep -af sub/.en?", True),
+        ("pgrep -F 'sub/.env.local' worker", True),
+        ("pgrep -af 'worker' < .env", True),
+        ("git diff -- 'sub/.en?'", True),
+    ],
+)
+def test_k12_process_patterns_and_file_operands(run, command: str, secret: bool) -> None:
+    assert (Op.SECRETS_ACCESS in ops(run(sh(command)))) is secret
+
+
 def test_k12_example_env_is_not_a_secret(run) -> None:
     assert Op.SECRETS_ACCESS not in ops(run(sh("cat .env.example")))
 

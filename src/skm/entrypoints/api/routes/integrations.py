@@ -153,7 +153,7 @@ ROUTES: tuple[Route, ...] = (
         HookPolicyView,
         query=GetHookPolicy,
         path_params={"project_id": "project_id"},
-        query_params={"target": "target"},
+        query_params={"target": "target", "include_capabilities": "include_capabilities"},
         body="none",
         tags=("integrations",),
     ),

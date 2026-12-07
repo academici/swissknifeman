@@ -260,6 +260,10 @@ class _Transaction:
         else:
             # The original observed timestamp and CAS version belong to the persisted request.
             changing = {"observed_at", "expected_row_version"}
+            if isinstance(command, workspace.BindCheckout) and "project_id" not in row.payload:
+                # Replay the original unscoped write. The parent request fixes the project intent,
+                # and bound() checks the saved receipt against the project's current checkout.
+                changing.add("project_id")
             if {k: v for k, v in row.payload.items() if k not in changing} != {
                 k: v for k, v in payload.items() if k not in changing
             }:

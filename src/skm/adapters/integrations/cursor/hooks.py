@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import posixpath
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from skm.adapters.integrations._hook_paths import relative_hook_path
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import ValidationFailed
 from skm.kernel.ids import ProjectId
@@ -55,9 +55,12 @@ _SURFACE_BINDINGS_ORDER: Final[
     tuple[tuple[HookSurfaceId, tuple[tuple[str, str | None, int | None], ...]], ...]
 ] = (
     (HookSurfaceId.GIT_GUARDRAILS, (("beforeShellExecution", r"\bgit\b", None),)),
-    (HookSurfaceId.SAFE_DIRS, (("beforeShellExecution", None, None),)),
-    (HookSurfaceId.PLAN_GUARD, (("preToolUse", "^(Write|Delete)$", None),)),
-    (HookSurfaceId.PACK_GUARD, (("preToolUse", "^(Write|Delete|Task|MCP:.*)$", None),)),
+    (
+        HookSurfaceId.SAFE_DIRS,
+        (("beforeShellExecution", None, None), ("preToolUse", "^(Edit|Write|Delete)$", None)),
+    ),
+    (HookSurfaceId.PLAN_GUARD, (("preToolUse", "^(Edit|Write|Delete)$", None),)),
+    (HookSurfaceId.PACK_GUARD, (("preToolUse", "^(Edit|Write|Delete|Task|MCP:.*)$", None),)),
     (HookSurfaceId.CHANGELOG_GATE, (("beforeShellExecution", "git.*commit", None),)),
     (
         HookSurfaceId.REVIEW_GATE,
@@ -73,7 +76,7 @@ _SUBSCRIPTION_EVENT_BINDINGS: Final[Mapping[HookEventKind, tuple[str, str | None
     HookEventKind.SESSION_END: ("sessionEnd", None, None),
     HookEventKind.PRE_SHELL: ("beforeShellExecution", None, None),
     HookEventKind.POST_SHELL: ("afterShellExecution", None, None),
-    HookEventKind.PRE_TOOL: ("preToolUse", "^(Write|Delete|Task|MCP:.*)$", None),
+    HookEventKind.PRE_TOOL: ("preToolUse", "^(Edit|Write|Delete|Task|MCP:.*)$", None),
     HookEventKind.SUBAGENT_STOP: ("subagentStop", None, 3),
     HookEventKind.STOP: ("stop", None, 3),
 }
@@ -271,19 +274,6 @@ def _resolve_cwd(payload: Mapping[str, JsonValue], event_name: str, *, required:
     return ""
 
 
-def _relativize_path(raw_path: str, cwd: str) -> str:
-    if not cwd or not raw_path.startswith("/"):
-        return raw_path
-    norm_cwd = posixpath.normpath(cwd)
-    norm_path = posixpath.normpath(raw_path)
-    if norm_path == norm_cwd:
-        return "."
-    prefix = "/" if norm_cwd == "/" else f"{norm_cwd}/"
-    if norm_path.startswith(prefix):
-        return norm_path[len(prefix) :]
-    return raw_path
-
-
 def _normalize_pre_tool_use(
     event_name: str,
     raw_tool: str,
@@ -301,7 +291,7 @@ def _normalize_pre_tool_use(
                 event_name=event_name,
                 tool_name=raw_tool,
             )
-        return norm_tool, (_relativize_path(raw_fp, cwd),)
+        return norm_tool, (relative_hook_path(raw_fp, cwd),)
 
     if raw_tool in ("Task", "Agent"):
         return "task", ()
@@ -327,7 +317,7 @@ def _normalize_pre_tool_use(
         )
 
     opt_fp = tool_input.get("file_path") or tool_input.get("path")
-    paths = (_relativize_path(opt_fp, cwd),) if isinstance(opt_fp, str) and opt_fp.strip() else ()
+    paths = (relative_hook_path(opt_fp, cwd),) if isinstance(opt_fp, str) and opt_fp.strip() else ()
     return raw_tool.lower(), paths
 
 

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from skm.application_bus.host import HostContext
 from skm.kernel.error_codes import ErrorCode
-from skm.kernel.errors import NotFound, PreconditionFailed
+from skm.kernel.errors import NotFound, PreconditionFailed, ValidationFailed
 from skm.kernel.gateways import host_gateway
 from skm.kernel.ids import ProjectId
 from skm.modules.integrations.domain.hook_events import HookEventKind, HookSurfaceId, NormalizedHookEvent
@@ -79,7 +79,10 @@ def _policy(
         return dict(cached)
     from skm.modules.integrations.generated.views import hook_policy_view_from_json
 
-    query = state.query("integrations.get_hook_policy", {"project_id": project, "target": target})
+    query = state.query(
+        "integrations.get_hook_policy",
+        {"project_id": project, "target": target, "include_capabilities": True},
+    )
     result = state.call(lambda: ctx.client.ask(query), timeout)
     policy = dict(hook_policy_view_from_json(result))
     if ttl is not None:
@@ -163,6 +166,11 @@ def _resolve_bound_checkout(
         except PreconditionFailed as exc:
             if exc.code not in {ErrorCode.CHECKOUT_UNBOUND, ErrorCode.CHECKOUT_MISMATCH}:
                 raise
+        except ValidationFailed as exc:
+            if exc.code != ErrorCode.REPOSITORY_UNSAFE:
+                raise
+            # A cwd outside this mount (including a nested repository) must pass
+            # the full checkout and marker checks against its own mount.
     if selected is None:
         raise refusal or _CheckoutUnbound("hook cwd is not bound to this project and host")
     state.remember(

@@ -3,8 +3,8 @@
 
 Everything here is a function of facts handed in by the caller: this module never touches a file system, a
 process or a working directory. The binding *identity* ``(binding_id, host_id, repository_id,
-local_locator)`` is fixed when the binding is created; observed remotes, HEAD, state and the verification
-time are replaceable observations. A checkout that moved is reported as ``mismatched`` and is never rebound:
+project_id, local_locator)`` is fixed at creation; observed remotes, HEAD, state and verification time are
+replaceable observations. A checkout that moved is reported as ``mismatched`` and is never rebound:
 a new binding (a new ID) is created after the old one is removed."""
 
 import hashlib
@@ -18,7 +18,7 @@ from uuid import UUID
 
 from skm.kernel.error_codes import ErrorCode
 from skm.kernel.errors import PreconditionFailed, ValidationFailed
-from skm.kernel.ids import HostId, RepositoryId, WorkspaceId
+from skm.kernel.ids import HostId, ProjectId, RepositoryId, WorkspaceId
 from skm.kernel.json_types import JsonObject
 
 from .checkout_marker import CheckoutMarker
@@ -121,6 +121,7 @@ class CheckoutBinding:
     last_verified_at: datetime
     row_version: int
     created_at: datetime
+    project_id: ProjectId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,7 +265,7 @@ def verify(
     return VerifyResult(updated, reason)
 
 
-def new_binding(
+def new_binding(  # noqa: PLR0913
     *,
     binding_id: CheckoutBindingId,
     workspace_id: WorkspaceId,
@@ -274,6 +275,7 @@ def new_binding(
     observed: ObservedCheckout,
     repository_remotes: Collection[NormalizedRemote],
     now: datetime,
+    project_id: ProjectId | None = None,
 ) -> VerifyResult:
     """A new binding for an observed checkout of the repository; its state is the result of ``verify``."""
     require_remotes_match(observed.remotes, repository_remotes)
@@ -289,6 +291,7 @@ def new_binding(
         last_verified_at=now,
         row_version=0,
         created_at=now,
+        project_id=project_id,
     )
     result = verify(initial, observed, repository_remotes, now)
     return VerifyResult(replace(result.binding, row_version=1), result.reason)

@@ -3171,6 +3171,7 @@ CREATE TABLE skm_workspace.checkout_bindings (
     row_version bigint DEFAULT 1 NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    project_id uuid,
     CONSTRAINT ck_checkout_bindings__head CHECK (((observed_head IS NULL) OR (observed_head ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'::text))),
     CONSTRAINT ck_checkout_bindings__locator CHECK (((char_length(local_locator) >= 1) AND (char_length(local_locator) <= 4096) AND ((local_locator ~ '^/'::text) OR (local_locator ~ '^[A-Za-z]:\\'::text)) AND (POSITION(('
 '::text) IN (local_locator)) = 0))),
@@ -4407,7 +4408,9 @@ CREATE INDEX ix_workers__state_last_heartbeat_at ON skm_workspace.workers USING 
 
 CREATE INDEX ix_workers__workspace_id_state ON skm_workspace.workers USING btree (workspace_id, state);
 
-CREATE UNIQUE INDEX uq_checkout_bindings__host_id_repository_id_live ON skm_workspace.checkout_bindings USING btree (host_id, repository_id) WHERE (state <> 'removed'::text);
+CREATE UNIQUE INDEX uq_checkout_bindings__host_repo_locator_live ON skm_workspace.checkout_bindings USING btree (host_id, repository_id, md5(local_locator)) WHERE (state <> 'removed'::text);
+
+CREATE UNIQUE INDEX uq_checkout_bindings__host_repo_project_live ON skm_workspace.checkout_bindings USING btree (host_id, repository_id, project_id) NULLS NOT DISTINCT WHERE (state <> 'removed'::text);
 
 CREATE UNIQUE INDEX uq_project_repositories__one_primary ON skm_workspace.project_repositories USING btree (project_id) WHERE (role = 'primary'::text);
 
@@ -5563,6 +5566,9 @@ ALTER TABLE ONLY skm_runtimes.worker_model_offer_snapshots
 
 ALTER TABLE ONLY skm_workspace.checkout_bindings
     ADD CONSTRAINT fk_checkout_bindings__hosts FOREIGN KEY (host_id) REFERENCES skm_workspace.hosts(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY skm_workspace.checkout_bindings
+    ADD CONSTRAINT fk_checkout_bindings__project FOREIGN KEY (workspace_id, project_id) REFERENCES skm_workspace.projects(workspace_id, id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY skm_workspace.checkout_bindings
     ADD CONSTRAINT fk_checkout_bindings__repositories FOREIGN KEY (workspace_id, repository_id) REFERENCES skm_workspace.repositories(workspace_id, id) ON DELETE RESTRICT;

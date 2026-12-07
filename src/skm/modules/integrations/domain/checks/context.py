@@ -90,6 +90,7 @@ class DoctorContext:
     supported_kinds: frozenset[HookEventKind] = frozenset()
     enforcement_enabled: bool = False
     checkout_marker: str | None = None  # present | missing | mismatch; None: not observed
+    codex_worktree: str | None = None  # compatible | mismatch | unavailable; None: not a linked worktree
     hygiene: HygieneObservation = field(default_factory=HygieneObservation)
 
     @property

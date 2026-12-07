@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import shutil
@@ -83,9 +84,9 @@ def _claude_can_block(environ: Mapping[str, str], timeout: float) -> bool:
     return capable
 
 
-def _deny(args: argparse.Namespace, reason: str) -> dict[str, Any]:
+def _deny(args: argparse.Namespace, reason: str, detail: str) -> dict[str, Any]:
     surface = HookSurfaceId(args.surface) if args.surface in HookSurfaceId else HookSurfaceId.SUBSCRIPTIONS
-    message = f"skm hook: {reason}"
+    message = f"skm hook: {reason} ({detail}). See journalctl --user -u skm-hookd.service"
     return _native_result(args, HookDecision(HookVerdict.DENY, surface, reason, message, message, None))
 
 
@@ -138,7 +139,9 @@ def protected_result(args: argparse.Namespace, stdin: TextIO, environ: Mapping[s
         raw = read_bytes(stdin)
         if active_stop(args, raw):
             return {"client_output": {"exit_code": 0, "stdout": "", "stderr": ""}}
-        timeout_ms = int(environ.get("SKM__INTEGRATIONS__HOOK__TIMEOUT_MS", "2000"))
+        # Codex can dispatch several Bash calls and their policy surfaces concurrently.
+        default_ms = "8000" if args.target == "codex" else "2000"
+        timeout_ms = int(environ.get("SKM__INTEGRATIONS__HOOK__TIMEOUT_MS", default_ms))
         deadline = monotonic() + max(1, min(timeout_ms, 10_000)) / 1000
         if args.target == "claude_code":
             try:
@@ -154,9 +157,15 @@ def protected_result(args: argparse.Namespace, stdin: TextIO, environ: Mapping[s
         if remaining <= 0:
             raise TimeoutError("hookd deadline exceeded")
         reply = exchange(environ, header + b"\n" + raw, timeout=remaining)
-        return _native_result(args, _decision(reply, args.surface))
-    except Exception:  # noqa: BLE001 - untrusted protocol and backend details never reach the client
-        return _deny(args, _BACKEND_UNAVAILABLE)
+        decision = _decision(reply, args.surface)
+        if decision.reason_code == _BACKEND_UNAVAILABLE:
+            detail = (decision.user_message or "").removeprefix(f"skm hook: {_BACKEND_UNAVAILABLE}").strip()
+            return _deny(args, _BACKEND_UNAVAILABLE, f"skm-hookd evaluator failed {detail}".rstrip())
+        return _native_result(args, decision)
+    except TimeoutError:
+        return _deny(args, _BACKEND_UNAVAILABLE, "skm-hookd response deadline exceeded")
+    except Exception as exc:  # noqa: BLE001 - expose only the failure class
+        return _deny(args, _BACKEND_UNAVAILABLE, f"skm-hookd request failed: {type(exc).__name__}")
 
 
 def _reply(
@@ -185,7 +194,8 @@ def _reply(
         result = evaluate_native(args, raw, environ, bootstrap_path, live=True, embedded_app=embedded_app)
         del result["client_output"]  # The installed hook client renders the logical decision.
         return json.dumps(result, ensure_ascii=True, allow_nan=False).encode("utf-8")
-    except Exception:  # noqa: BLE001 - an unavailable evaluator yields an invalid/empty reply and a deny
+    except Exception as exc:  # noqa: BLE001 - never log request or exception text
+        logging.getLogger(__name__).warning("hookd evaluation failed: %s", type(exc).__name__)
         return b""
 
 

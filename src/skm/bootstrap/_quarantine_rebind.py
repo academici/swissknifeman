@@ -73,8 +73,14 @@ def create_rebinds(conn: Any) -> None:
                e.request->>'target_branch' AS branch, r.outputs_verified
         FROM public.skm_restore_rebinds r
         JOIN skm_execution.external_effects e ON e.id=r.effect_id
+        JOIN skm_execution.runs run ON run.id=e.run_id
         JOIN skm_workspace.checkout_bindings b ON b.id=r.binding_id
              AND b.workspace_id=e.workspace_id AND b.repository_id::text=e.request->>'repository_id'
+             AND (b.project_id=run.project_id OR (b.project_id IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM skm_workspace.checkout_bindings scoped
+                 WHERE scoped.host_id=b.host_id AND scoped.repository_id=b.repository_id
+                   AND scoped.project_id=run.project_id AND scoped.state<>'removed'
+             )))
         JOIN skm_workspace.hosts h ON h.id=b.host_id
         CROSS JOIN public.skm_restore_control c
         WHERE b.row_version=r.binding_version AND b.state='active' AND h.state='active'
@@ -197,8 +203,9 @@ def rebind_checkout(
         row = conn.execute(
             """
             SELECT e.run_id,p.repository_id,e.request->>'target_branch',
-                   d.canonical_remote,e.workspace_id
+                   d.canonical_remote,e.workspace_id,run.project_id
             FROM skm_execution.external_effects e
+            JOIN skm_execution.runs run ON run.id=e.run_id
             JOIN skm_execution.run_integration_hosts p ON p.run_id=e.run_id
                  AND p.repository_id::text=e.request->>'repository_id'
             JOIN skm_workspace.repositories d ON d.id=p.repository_id
@@ -214,7 +221,7 @@ def rebind_checkout(
         ).fetchone()
         if row is None:
             raise invalid("restore_rebind_unverified")
-        run, repo, branch, remote, workspace = row
+        run, repo, branch, remote, workspace, project = row
         competing = conn.execute(
             """
             SELECT 1 FROM public.skm_current_restore_rebinds
@@ -239,7 +246,11 @@ def rebind_checkout(
                 root is None
                 or observed.head is None
                 or not identity_matches
-                or (marker is not None and marker.repository_id != repo)
+                or (
+                    marker is not None
+                    and (marker.workspace_id, marker.project_id, marker.repository_id)
+                    != (workspace, project, repo)
+                )
             ):
                 raise invalid("restore_rebind_repository_mismatch")
             if not inspector.branch_exists(root, branch):
@@ -249,6 +260,7 @@ def rebind_checkout(
             raise invalid("restore_rebind_unverified") from None
 
         binding = BindCheckout(
+            project_id=project,
             repository_id=repo,
             host_id=host,
             local_locator=root,
@@ -260,10 +272,14 @@ def rebind_checkout(
         )
         existing = conn.execute(
             """
-            SELECT id,row_version FROM skm_workspace.checkout_bindings
-            WHERE host_id=%s AND repository_id=%s AND state='active' AND local_locator=%s
+            SELECT id,row_version FROM (
+                SELECT id,row_version,state,local_locator FROM skm_workspace.checkout_bindings
+                WHERE host_id=%s AND repository_id=%s AND state<>'removed'
+                  AND (project_id=%s OR project_id IS NULL)
+                ORDER BY project_id NULLS LAST LIMIT 1
+            ) chosen WHERE state='active' AND local_locator=%s
         """,
-            (host, repo, root),
+            (host, repo, project, root),
         ).fetchone()
         if existing is None:
             result = cast("BindCheckoutResult", Bus.dispatch(app.bus, binding, actor=actor, meta=meta))

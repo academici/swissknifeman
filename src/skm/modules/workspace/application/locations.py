@@ -37,7 +37,7 @@ def resolve_location(
             "the project has no such mount",
             details={"kind": "mount", "ref": name.value, "project_id": str(project.id)},
         )
-    binding = uow.repo(CheckoutBindingRepository).find(host_id, mount.repository_id)
+    binding = uow.repo(CheckoutBindingRepository).find(host_id, mount.repository_id, project_id=project_id)
     if binding is None:
         raise PreconditionFailed(
             ErrorCode.CHECKOUT_UNBOUND,

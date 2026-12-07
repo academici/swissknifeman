@@ -9,11 +9,16 @@ the bus checks the self right and this handler decides ``checkout.bind`` on the 
 from skm.application_bus.context import CommandContext
 from skm.application_bus.registry import CommandSpec, IdempotencyMode
 from skm.kernel.error_codes import ErrorCode
-from skm.kernel.errors import Conflict
-from skm.kernel.ids import HostId, RepositoryId
+from skm.kernel.errors import Conflict, PreconditionFailed
+from skm.kernel.ids import HostId, ProjectId, RepositoryId
 from skm.kernel.ports_uow import UnitOfWork
 from skm.modules.workspace.application.events import CheckoutBindingVerified, CheckoutBound
-from skm.modules.workspace.application.guards import SELF_PERMISSION, require, require_active_workspace
+from skm.modules.workspace.application.guards import (
+    SELF_PERMISSION,
+    require,
+    require_active_project,
+    require_active_workspace,
+)
 from skm.modules.workspace.domain import checkout_binding as binding_rules
 from skm.modules.workspace.domain.checkout_binding import CheckoutBindingId, ObservedCheckout
 from skm.modules.workspace.domain.host import require_active as require_active_host
@@ -21,7 +26,12 @@ from skm.modules.workspace.domain.remote_url import NormalizedRemote
 from skm.modules.workspace.domain.repository import Repository
 from skm.modules.workspace.generated.commands import BindCheckout
 from skm.modules.workspace.generated.results import BindCheckoutResult
-from skm.modules.workspace.ports import CheckoutBindingRepository, HostRepository, RepositoryRepository
+from skm.modules.workspace.ports import (
+    CheckoutBindingRepository,
+    HostRepository,
+    MountRepository,
+    RepositoryRepository,
+)
 
 __all__ = ["PERMISSION", "SPEC", "handle"]
 
@@ -56,7 +66,22 @@ def handle(cmd: BindCheckout, ctx: CommandContext, uow: UnitOfWork) -> BindCheck
     )
     remotes = tuple(item.normalized for item in uow.repo(RepositoryRepository).remotes(repository.id))
     bindings = uow.repo(CheckoutBindingRepository)
-    existing = bindings.find(host.id, repository.id)
+    project_id = None if cmd.project_id is None else ProjectId(cmd.project_id)
+    if project_id is not None:
+        project = require_active_project(uow, project_id)
+        if project.workspace_id != repository.workspace_id:
+            raise PreconditionFailed(
+                ErrorCode.CHECKOUT_MISMATCH, "Project and repository have different workspaces"
+            )
+        if not any(
+            m.repository_id == repository.id for m in uow.repo(MountRepository).for_project(project_id)
+        ):
+            raise PreconditionFailed(ErrorCode.CHECKOUT_MISMATCH, "Repository is not mounted in project")
+    existing = bindings.find(host.id, repository.id, project_id=project_id, exact=True)
+    if existing is None and project_id is not None:
+        legacy = bindings.find(host.id, repository.id, exact=True)
+        if legacy is not None and legacy.local_locator == locator:
+            existing = legacy
     if existing is not None:
         if existing.local_locator != locator:
             raise Conflict(
@@ -83,6 +108,7 @@ def handle(cmd: BindCheckout, ctx: CommandContext, uow: UnitOfWork) -> BindCheck
             observed=observed,
             repository_remotes=remotes,
             now=now,
+            project_id=project_id,
         )
         bindings.add(result.binding)
         uow.record(

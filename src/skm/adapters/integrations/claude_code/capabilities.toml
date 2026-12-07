@@ -17,11 +17,11 @@ bindings = [{ event = "PreToolUse", matcher = "Bash" }]
 
 [hook_surfaces."security.safe_dirs"]
 class = "enforcement"
-bindings = [{ event = "PreToolUse", matcher = "Edit|Write|MultiEdit|Bash" }]
+bindings = [{ event = "PreToolUse", matcher = "Edit|Write|MultiEdit|NotebookEdit|Bash" }]
 
 [hook_surfaces."lifecycle.plan_guard"]
 class = "enforcement"
-bindings = [{ event = "PreToolUse", matcher = "Edit|Write|MultiEdit" }]
+bindings = [{ event = "PreToolUse", matcher = "Edit|Write|MultiEdit|NotebookEdit" }]
 
 [hook_surfaces."lifecycle.pack_guard"]
 class = "enforcement"

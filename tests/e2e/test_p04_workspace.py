@@ -369,6 +369,31 @@ def test_e2e_full_lifecycle(tmp_path: Path, scratch_db: ScratchDb, databases: _D
     assert UUID(json.loads(box.host_file.read_text(encoding="utf-8"))["host_id"]) == host_id
 
     repo_id = _verify_repo_and_worker(box, tmp_path, ws_id, proj_id, host_id)
+    second = ok(box, "project", "create", "second", "--workspace", "personal", "--title", "Second")
+    ok(box, "repo", "attach", str(repo_id), "--project", "second", "--mount", "main")
+    other = init_git_repo(tmp_path / "repos/second")
+    other.commit_file()
+    other.add_remote("origin", "https://github.com/org/skm.git")
+    second_bind = ok(
+        box,
+        "repo",
+        "bind",
+        "--path",
+        str(other.path),
+        "--project",
+        "second",
+        "--mount",
+        "main",
+        "--write-marker",
+        "--yes",
+    )
+    assert second_bind["state"] == "active"
+    assert second_bind["local_locator"] == str(other.path)
+    assert second_bind["project_id"] == second["project_id"]
+    primary = ok(box, "repo", "verify", "--project", "skm", "--mount", "main")
+    secondary = ok(box, "repo", "verify", "--project", "second", "--mount", "main")
+    assert primary["items"][0]["state"] == secondary["items"][0]["state"] == "active"
+    assert primary["items"][0]["binding_id"] != secondary["items"][0]["binding_id"]
     _verify_archival_invariants(box, repo_id)
 
 

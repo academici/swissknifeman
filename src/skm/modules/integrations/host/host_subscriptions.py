@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import posixpath
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
 from typing import Any, Protocol, cast
 from uuid import UUID
 
@@ -202,7 +201,15 @@ def _input(
         "target": event.target.value,
         "event": {
             "schema": "urn:skm:integrations:defs:v1#/$defs/hook_event",
-            **asdict(event),
+            "target": event.target.value,
+            "kind": event.kind.value,
+            "session_id": event.session_id,
+            "cwd": event.cwd,
+            "tool_name": event.tool_name,
+            "command": event.command,
+            "prompt": event.prompt,
+            "stop_status": event.stop_status,
+            "raw_event_name": event.raw_event_name,
             "paths": list(event.paths),
         },
     }

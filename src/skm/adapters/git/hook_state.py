@@ -120,6 +120,7 @@ class LocalHookState:
             if set(typed_policy) != {
                 "hook_modes",
                 "permissions",
+                "capabilities",
                 "reserved_paths",
                 "managed_file_paths",
                 "changelog",

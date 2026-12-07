@@ -17,7 +17,10 @@ bindings = [{ event = "PreToolUse", matcher = "^Bash$" }]
 
 [hook_surfaces."security.safe_dirs"]
 class = "enforcement"
-bindings = [{ event = "PreToolUse", matcher = "^Bash$" }]
+bindings = [
+  { event = "PreToolUse", matcher = "^Bash$" },
+  { event = "PreToolUse", matcher = "^apply_patch$" },
+]
 
 [hook_surfaces."lifecycle.plan_guard"]
 class = "enforcement"

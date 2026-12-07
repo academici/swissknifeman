@@ -113,6 +113,54 @@ def bound_host(side: KnowledgeSide) -> HostId:
     return host
 
 
+def test_project_binding_limits_delivery_for_shared_repository(knowledge_side: KnowledgeSide) -> None:
+    side = knowledge_side
+    sibling = side.new_project("sibling")
+    client = side.app.client(actor=side.owner, surface=Surface.TEST)
+    repo_id = dispatch_new(client, RegisterRepository(side.workspace, "Shared", _REMOTE, None)).repository_id
+    for project in (side.project, sibling):
+        dispatch_new(client, AttachRepository(project, repo_id))
+    host = HostId(
+        dispatch_new(
+            client, RegisterHost.from_json({"name": "host", "platform": {"os": "linux", "arch": "x86_64"}})
+        ).host_id
+    )
+    binding = BindCheckout(
+        repo_id,
+        host,
+        "/opt/sibling",
+        "/opt/sibling",
+        ("github.com/example/exports-fixture",),
+        None,
+        False,
+        side.clock.now(),
+        project_id=sibling,
+    )
+    dispatch_new(client, binding)
+    note = archive_and_queue(side)
+
+    def verify(expected: bool) -> None:
+        with side.uow(readonly=True) as uow:
+            queue = uow.repo(VaultNoteRepository)
+            assert queue.active_checkout(side.workspace, host, sibling)
+            assert queue.active_checkout(side.workspace, host, side.project) == expected
+            pending = queue.pending_for_host(
+                side.workspace, host, uuid4(), now=side.clock.now(), ttl_days=30, after=None, scan_limit=10
+            )
+            assert (note in pending.items) == expected
+
+    verify(False)
+    dispatch_new(
+        client,
+        replace(binding, local_locator="/opt/shared", observed_toplevel="/opt/shared", project_id=None),
+    )
+    verify(True)
+    dispatch_new(
+        client, replace(binding, local_locator="/opt/main", observed_toplevel=None, project_id=side.project)
+    )
+    verify(False)
+
+
 def test_subscriber_replay_preserves_bytes_and_does_not_render_again(
     knowledge_side: KnowledgeSide,
     monkeypatch: pytest.MonkeyPatch,
@@ -142,7 +190,9 @@ def test_subscriber_reads_metadata_from_one_snapshot(
     from skm.modules.workspace.ports import ProjectRepository
 
     side = knowledge_side
-    original = subscribers.build_plan_view
+    from skm.modules.exports.application.queries.render_plan_markdown import build_plan_view
+
+    original = build_plan_view
     observed: list[str] = []
 
     def rename() -> None:

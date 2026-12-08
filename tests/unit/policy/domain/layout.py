@@ -27,6 +27,7 @@ TRACKED = frozenset({PathOrigin.TRACKED})
 OWN = frozenset({PathOrigin.OWN_UNTRACKED})
 FOREIGN = frozenset({PathOrigin.FOREIGN_UNTRACKED})
 FACTS = StaticPathFacts(
+    verified_null_device=True,
     origins_by_path={
         f"{WT}/src/app.py": TRACKED,
         f"{WT}/src/util.py": TRACKED,

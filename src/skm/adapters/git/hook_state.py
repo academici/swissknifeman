@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import stat
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -243,6 +244,20 @@ class LocalHookState:
         owner = self
 
         class Facts(StaticPathFacts):
+            @override
+            def is_null_device(self, path: str) -> bool:
+                if path != "/dev/null" or sys.platform != "linux":
+                    return False
+                try:
+                    info = os.lstat(path)
+                    return (
+                        stat.S_ISCHR(info.st_mode)
+                        and os.major(info.st_rdev) == 1
+                        and os.minor(info.st_rdev) == 3
+                    )
+                except OSError:
+                    return False
+
             @override
             def resolve(self, path: str, cwd: str) -> str:
                 return owner.resolve(path, cwd)

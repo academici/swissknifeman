@@ -410,6 +410,9 @@ class _Shell:
 
     def command(self, command: SimpleCommand) -> None:
         for target in command.redirect_targets:
+            # Only a host-verified null device may bypass ordinary write scopes.
+            if target == "/dev/null" and self.c.facts.is_null_device(target):
+                continue
             self._write(ShellWord(target), f"redirect of {command.head}")
         for target in command.read_targets:
             path = self.resolve(ShellWord(target))

@@ -7,12 +7,14 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -255,6 +257,38 @@ def test_generation_ttl_refresh_and_expired_cache_outage(
     monkeypatch.setattr(time, "time", lambda: original_time() + 60)
     assert run(hook_env.ctx, request(hook_env))["verdict"] == "warn"
     assert state.load(str(hook_env.project_id), "claude_code")["generation"] > original_generation
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_codex_safe_dirs_allows_null_redirect_but_denies_external_output(hook_env: Any) -> None:
+    def verdict(command: str) -> str:
+        return str(
+            run(
+                hook_env.ctx,
+                request(hook_env, surface="security.safe_dirs", command=command, target="codex"),
+                live=True,
+            )["verdict"]
+        )
+
+    assert verdict("cat src/app.py >/dev/null") == "none"
+    assert verdict("echo x > /tmp/outside") == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_null_device_verification_rejects_regular_file_and_symlink(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    facts = hook_env.ctx.gateways.get(HookState).facts(str(hook_env.checkout_dir))
+    real_lstat = os.lstat
+    for mode in (stat.S_IFREG, stat.S_IFLNK, stat.S_IFCHR):
+
+        def fake_lstat(path: Any, *args: Any, file_mode: int = mode, **kwargs: Any) -> Any:
+            if str(path) == "/dev/null":
+                return SimpleNamespace(st_mode=file_mode, st_rdev=os.makedev(1, 5))
+            return real_lstat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "lstat", fake_lstat)
+        assert not facts.is_null_device("/dev/null")
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)

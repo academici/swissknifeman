@@ -154,6 +154,7 @@ class PathFacts(Protocol):
     """Facts about checkout paths; ``adapters/git/path_facts.py`` on hosts, ``StaticPathFacts`` in tests."""
 
     def resolve(self, path: str, cwd: str) -> str: ...
+    def is_null_device(self, path: str) -> bool: ...
     def origins(self, path: str) -> frozenset[PathOrigin]: ...
     def expand(self, pattern: str, cwd: str) -> tuple[str, ...] | None: ...
 
@@ -171,6 +172,10 @@ class StaticPathFacts:
     links: Mapping[str, str] = field(default_factory=dict[str, str])  # symlink path → absolute target
     home: str | None = None
     max_glob_matches: int = 1000
+    verified_null_device: bool = False
+
+    def is_null_device(self, path: str) -> bool:
+        return self.verified_null_device and path == "/dev/null" and self.resolve(path, "/") == path
 
     def resolve(self, path: str, cwd: str) -> str:
         if self.home is not None and (path == "~" or path.startswith("~/")):

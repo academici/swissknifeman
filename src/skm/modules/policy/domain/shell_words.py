@@ -593,6 +593,14 @@ def _strip_wrappers(
     words = list(argv)
     while words and posixpath.basename(words[0].value) in WRAPPERS and not words[0].opaque:
         name = posixpath.basename(words[0].value)
+        # Bash's command -v/-V reports how a name resolves; it does not run it.
+        if (
+            words[0].value == "command"
+            and len(words) > 1
+            and not words[1].opaque
+            and words[1].value in {"-v", "-V"}
+        ):
+            break
         moved: list[ShellWord] = []
         rest = _skip_wrapper(name, words[1:], assignments, moved)
         if not rest:

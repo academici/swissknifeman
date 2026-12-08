@@ -19,13 +19,21 @@ from skm.modules.policy.domain.operations import (
     OperationName,
     OperationRule,
     Requirement,
+    StaticPathFacts,
     TaskAuthority,
     evaluate_operation,
 )
 from skm.modules.policy.domain.paths import PathPolicy, PathRule, PathScope, ScopedPath, classify_path
 from skm.modules.policy.domain.permission_set import PermissionLayer
-from skm.modules.policy.domain.tool_call import DECISION_CODES, Allow, Ask, Deny, EnforcementMode
-from unit.policy.domain.layout import HOME, ROOTS, WT
+from skm.modules.policy.domain.tool_call import (
+    DECISION_CODES,
+    Allow,
+    Ask,
+    Deny,
+    EnforcementMode,
+    check_tool_call,
+)
+from unit.policy.domain.layout import EMPTY, HOME, ROOTS, WT
 
 INTERACTIVE = EnforcementMode.INTERACTIVE
 WC = "workspace-contained"
@@ -92,6 +100,31 @@ def test_f2_symlink_escape_is_judged_by_its_target(decide) -> None:
     assert denied(decide(WC, FileWrite(f"{WT}/escape/hosts")), "path_outside_scope", "/etc/hosts")
     assert denied(decide(WC, sh("echo x > escape/hosts")), "path_outside_scope", "/etc/hosts")
     assert denied(decide(TRUSTED, FileWrite(f"{WT}/state/db"), mode=INTERACTIVE), "path_protected")
+
+
+def test_null_output_redirect_does_not_grant_external_writes(decide) -> None:
+    assert decide(WC, sh("cat src/app.py >/dev/null")) == Allow()
+    assert isinstance(decide(WC, sh("cat src/app.py 2>/dev/null")), Allow)
+    assert denied(decide(WC, sh("echo x > /tmp/outside")), "path_outside_scope")
+    assert denied(decide(WC, FileWrite("/dev/null")), "path_outside_scope")
+    assert denied(decide(WC, sh("echo x > /dev/null/other")), "path_outside_scope")
+
+
+def test_null_redirect_requires_verified_device(perms) -> None:
+    for facts in (
+        StaticPathFacts(),
+        StaticPathFacts(links={"/dev/null": "/outside/out"}, verified_null_device=True),
+    ):
+        result = check_tool_call(
+            perms(WC), sh("echo x >/dev/null"), roots=ROOTS, facts=facts, authority=EMPTY, mode=INTERACTIVE
+        )
+        assert denied(result, "path_outside_scope")
+
+
+def test_command_lookup_does_not_execute_the_named_program(decide) -> None:
+    assert isinstance(decide(WC, sh("command -v docker")), Allow)
+    assert isinstance(decide(WC, sh("command -V docker")), Allow)
+    assert denied(decide(WC, sh("command docker ps")), "capability_not_granted", "docker_socket")
 
 
 def test_f2_every_layer_of_the_conjunction_must_allow(decide) -> None:

@@ -47,6 +47,9 @@ SHELL_FREE_TOOLS = frozenset(
 )
 
 
+PROJECT_FULL_ACCESS = "project-full-access"
+
+
 class ConfigReader(Protocol):
     """The part of ``EffectiveConfig`` composition reads (tests pass a mapping-backed fake)."""
 
@@ -55,16 +58,30 @@ class ConfigReader(Protocol):
 
 @lru_cache(maxsize=1)
 def builtin_profiles() -> Mapping[str, PolicyProfile]:
-    """The three built-in profiles, parsed once from the module data."""
+    """Profiles available to both task execution and interactive sessions."""
+    return {profile_id: _builtin_profile(profile_id) for profile_id in BUILTIN_PROFILE_IDS}
+
+
+@lru_cache(maxsize=len(BUILTIN_PROFILE_IDS) + 1)
+def _builtin_profile(profile_id: str) -> PolicyProfile:
+    profile = parse_profile(_builtin_profile_document(profile_id))
+    if profile.id != profile_id:
+        raise ValueError(f"built-in profile file {profile_id}.toml declares id {profile.id!r}")
+    return profile
+
+
+def _builtin_profile_document(profile_id: str) -> Mapping[str, object]:
     folder = resources.files("skm.modules.policy").joinpath("profiles")
-    result: dict[str, PolicyProfile] = {}
-    for profile_id in BUILTIN_PROFILE_IDS:
-        text = folder.joinpath(f"{profile_id}.toml").read_text(encoding="utf-8")
-        profile = parse_profile(decode_document(text, "toml"))
-        if profile.id != profile_id:
-            raise ValueError(f"built-in profile file {profile_id}.toml declares id {profile.id!r}")
-        result[profile_id] = profile
-    return result
+    text = folder.joinpath(f"{profile_id}.toml").read_text(encoding="utf-8")
+    return decode_document(text, "toml")
+
+
+@lru_cache(maxsize=1)
+def read_only_layer() -> PermissionLayer:
+    """Apply the built-in read-only policy without replacing a selected profile."""
+    doc = _builtin_profile_document("read-only")
+    fields = ("allowed_isolation", "fs", "commands", "network", "tools", "effects", "operations")
+    return parse_layer({key: doc[key] for key in fields}, source=f"profile:read-only@{doc['version']}")
 
 
 def _list(config: ConfigReader, key: str) -> list[JsonValue]:
@@ -72,7 +89,7 @@ def _list(config: ConfigReader, key: str) -> list[JsonValue]:
     return cast("list[JsonValue]", value) if isinstance(value, list) else []
 
 
-def resolve_profile(config: ConfigReader, profile_id: str) -> PolicyProfile:
+def resolve_profile(config: ConfigReader, profile_id: str, *, interactive: bool = False) -> PolicyProfile:
     custom = config.get("policy.profiles")
     if isinstance(custom, Mapping) and set(custom) & set(BUILTIN_PROFILE_IDS):
         raise ValidationFailed(
@@ -86,6 +103,10 @@ def resolve_profile(config: ConfigReader, profile_id: str) -> PolicyProfile:
     documents: Mapping[str, JsonValue] = (
         cast("Mapping[str, JsonValue]", custom) if isinstance(custom, Mapping) else {}
     )
+    # This fallback is specific to interactive sessions. The v1 settings contract
+    # admitted custom profiles with this id before the fallback was introduced.
+    if interactive and profile_id == PROJECT_FULL_ACCESS and profile_id not in documents:
+        return _builtin_profile(profile_id)
     document = documents.get(profile_id)
     if not isinstance(document, Mapping):
         raise ValidationFailed(
@@ -182,7 +203,7 @@ def compose_effective(
             "no policy profile is configured",
             details={"profile_id": None, "reason": "unknown_profile"},
         )
-    profile = resolve_profile(config, chosen)
+    profile = resolve_profile(config, chosen, interactive=interactive)
     if profile.requires_host_flag and not allow_unconfined:
         raise Forbidden(
             ErrorCode.FORBIDDEN,

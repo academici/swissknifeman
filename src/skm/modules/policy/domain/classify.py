@@ -146,6 +146,8 @@ class Classification:
     paths: tuple[str, ...] = ()  # resolved path candidates (P0)
     network: tuple[NetworkTarget, ...] = ()
     asks: tuple[tuple[str, str], ...] = ()  # (rule, reason)
+    reads: tuple[str, ...] = ()
+    deletions: tuple[str, ...] = ()
 
 
 def parse_url(url: str) -> tuple[str, int | None] | None:
@@ -227,11 +229,14 @@ class _Collector:
     roots: ScopeRoots
     facts: PathFacts
     authority: TaskAuthority
+    inspect_shell_paths: bool = False
     hits: list[OperationHit] = field(default_factory=list[OperationHit])
     writes: list[str] = field(default_factory=list[str])
     paths: list[str] = field(default_factory=list[str])
     network: list[NetworkTarget] = field(default_factory=list[NetworkTarget])
     asks: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    reads: list[str] = field(default_factory=list[str])
+    deletions: list[str] = field(default_factory=list[str])
 
     def result(self) -> Classification:
         return Classification(
@@ -240,6 +245,8 @@ class _Collector:
             tuple(dict.fromkeys(self.paths)),
             tuple(dict.fromkeys(self.network)),
             tuple(dict.fromkeys(self.asks)),
+            tuple(dict.fromkeys(self.reads)),
+            tuple(dict.fromkeys(self.deletions)),
         )
 
     def hit(self, operation: OperationName, subject: str, detail: str, path: str | None = None) -> None:
@@ -262,6 +269,7 @@ class _Collector:
         self.hit(operation, path, f"{'K2' if inside else 'K3'} {detail}", path)
 
     def delete(self, path: str, detail: str) -> None:
+        self.deletions.append(path)
         self.writes.append(path)
         self.paths.append(path)
         self._secret(path, path, detail)
@@ -314,42 +322,6 @@ def _secret_path(path: str, home: str | None) -> bool:
         return False
     relative = path[len(home) + 1 :]
     return any(glob_match(glob, relative) for glob in cc.SECRET_HOME_GLOBS)
-
-
-# procps pgrep takes one regular expression. Its option values can have
-# different roles, in particular -F/--pidfile names an input file.
-_PGREP_VALUE_OPTIONS = frozenset(
-    [
-        "-d",
-        "--delimiter",
-        "-g",
-        "--pgroup",
-        "-G",
-        "--group",
-        "-O",
-        "--older",
-        "-P",
-        "--parent",
-        "-s",
-        "--session",
-        "--signal",
-        "-t",
-        "--terminal",
-        "-u",
-        "--euid",
-        "-U",
-        "--uid",
-        "-F",
-        "--pidfile",
-        "-r",
-        "--runstates",
-        "--cgroup",
-        "--ns",
-        "--nslist",
-        "--env",
-        "--queue",
-    ]
-)
 
 
 class _Shell:
@@ -405,6 +377,7 @@ class _Shell:
             self.cwd = None if target.value == "-" else self.resolve(target)
             if self.cwd is not None:
                 self.c.paths.append(self.cwd)
+                self.c.reads.append(self.cwd)
         elif head == "popd":
             self.cwd = self.stack.pop() if self.stack else None
 
@@ -418,6 +391,8 @@ class _Shell:
             path = self.resolve(ShellWord(target))
             if path is not None:
                 self.c.read(path, "redirect")
+                if not self.c.facts.is_null_device(path):
+                    self.c.reads.append(path)
         outer = self.cwd
         for directory in command.chdirs:  # ``env -C dir``: the program, not the shell, runs there
             self.cwd = self.resolve(directory)
@@ -425,6 +400,7 @@ class _Shell:
                 self.unresolved(directory.value or f"directory of {command.head}")
                 break
             self.c.paths.append(self.cwd)
+            self.c.reads.append(self.cwd)
         try:
             self._program(command)
         finally:
@@ -436,6 +412,8 @@ class _Shell:
             return
         head = command.head
         self._arguments(command)
+        if self.c.inspect_shell_paths:
+            self._read_operands(command)
         self._assignments(command.assignments, command)
         if head in {"export", "declare", "typeset", "readonly", "local"}:
             self._assignments(tuple(word.value for word in command.words[1:]), command)
@@ -449,7 +427,7 @@ class _Shell:
     def _arguments(self, command: SimpleCommand) -> None:
         pattern = None
         if command.program in {"pgrep", "/bin/pgrep", "/usr/bin/pgrep"}:
-            operands, _ = _options_split(command.words[1:], _PGREP_VALUE_OPTIONS)
+            operands, _ = _options_split(command.words[1:], cc.PGREP_VALUE_OPTIONS)
             if len(operands) == 1:
                 pattern = operands[0]
         for word in command.words[1:]:
@@ -482,14 +460,40 @@ class _Shell:
                     OperationName.DOCKER_SOCKET, assignment, f"K13 {name} for {command.head or 'shell'}"
                 )
 
+    def _read_operands(self, command: SimpleCommand) -> None:
+        head = command.head
+        if head in cc.FILE_READ_HEADS:
+            operands, _ = _options_split(command.words[1:], frozenset())
+        elif head in {"cp", "mv", "install"}:
+            operands, options = _options_split(command.words[1:], _VALUE_OPTIONS[head])
+            if not ({"-t", "--target-directory"} & options.keys()):
+                operands = operands[:-1]
+        else:
+            return
+        for word in operands:
+            if word.value != "-":
+                for path in self._paths(word):
+                    if not self.c.facts.is_null_device(path):
+                        self.c.read(path, f"operand of {head}")
+                        self.c.reads.append(path)
+
     def _deletes(self, command: SimpleCommand) -> None:
         head, words = command.head, command.words
         operands: list[ShellWord] = []
+        if (
+            self.c.inspect_shell_paths
+            and head in cc.DELETE_HEADS | {"mv"}
+            and any(posixpath.basename(wrapper) == "xargs" for wrapper in command.wrappers)
+        ):
+            self.unresolved(command.text or head)
         if head in cc.DELETE_HEADS:
             operands, _ = _options_split(words[1:], frozenset({"-n", "--iterations", "-s", "--size"}))
         elif head == "git":
             _, sub, args = split_globals(command.argv[1:])
             if sub == "rm" and "--cached" not in args:
+                if self.c.inspect_shell_paths:
+                    # Git pathspecs are evaluated against the index and Git's selected checkout.
+                    self.c.hit(_DISCARD, command.text, "git rm needs Git discard authority")
                 operands, _ = _options_split(words[len(words) - len(args) :], frozenset[str]())
         elif head == "mv":
             moved, options = _options_split(words[1:], _VALUE_OPTIONS["mv"])
@@ -502,8 +506,14 @@ class _Shell:
                 for index, word in enumerate(argv[:-1])
                 if word in {"-exec", "-execdir", "-ok", "-okdir"}
             }
-            if "-delete" in argv or nested & cc.DELETE_HEADS:
+            if (
+                "-delete" in argv
+                or nested & cc.DELETE_HEADS
+                or (self.c.inspect_shell_paths and "mv" in nested)
+            ):
                 self.c.unresolved_delete(command.text or "find")
+                if self.c.inspect_shell_paths:
+                    self.unresolved(command.text or "find")
         for word in operands:
             self._delete(word, head)
 
@@ -514,24 +524,27 @@ class _Shell:
             self.c.unresolved_delete(word.value or head)
             self.unresolved(word.value or head)
             return
-        if word.glob:
-            if self.cwd is None and not word.value.startswith("/"):
-                self.unresolved(word.value)
-                return
-            expanded = self.c.facts.expand(word.value, self.cwd or "/")
-            if expanded is None:
-                self.c.asks.append(("glob_too_wide", f"{word.value!r} expands to too many paths"))
-                return
-            for path in expanded:
-                self.c.delete(self.c.facts.resolve(path, self.cwd or "/"), f"{head} {word.value}")
-            return
+        for path in self._paths(word):
+            self.c.delete(path, head)
+
+    def _paths(self, word: ShellWord) -> tuple[str, ...]:
         path = self.resolve(word)
         if path is None:
             self.unresolved(word.value)
-            return
-        self.c.delete(path, head)
+            return ()
+        if not word.glob:
+            return (path,)
+        expanded = self.c.facts.expand(word.value, self.cwd or "/")
+        if expanded is None:
+            self.c.asks.append(("glob_too_wide", f"{word.value!r} expands to too many paths"))
+            return ()
+        return tuple(self.c.facts.resolve(match, self.cwd or "/") for match in expanded)
 
     def _write(self, word: ShellWord, detail: str) -> None:
+        if self.c.inspect_shell_paths:
+            for path in self._paths(word):
+                self.c.write(path, detail)
+            return
         if word.opaque or (word.glob and self.cwd is None):
             self.unresolved(word.value or detail)
             return
@@ -834,10 +847,11 @@ def classify(
     facts: PathFacts,
     authority: TaskAuthority,
     words: tuple[SimpleCommand, ...] | None,
+    inspect_shell_paths: bool = False,
 ) -> Classification:
     """Operations and facts of one call; ``words`` is the parse of a ``RunCommand`` (``None``:
     unsupported)."""
-    collector = _Collector(roots, facts, authority)
+    collector = _Collector(roots, facts, authority, inspect_shell_paths)
     if isinstance(call, (FileRead, FileWrite, FileEdit, FileDelete)):
         path = facts.resolve(call.path, base_cwd(roots))
         if isinstance(call, FileRead):

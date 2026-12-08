@@ -468,6 +468,8 @@ class _Parser:
                 continue
             if target.word.opaque:
                 raise Unsupported("unresolved redirect target")
+            if target.word.glob:
+                raise Unsupported("glob in redirect target")
             if op.text in _WRITE_REDIRECTS or op.text == ">&":
                 writes.append(target.word.value)
             elif op.text != "<<<":

@@ -10,11 +10,13 @@ dropped and never turn a deny into an allow. The check is a preflight; it does n
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from .allowlist import segment_allowlisted
 from .calls import (
+    FileDelete,
     FileRead,
     McpCall,
     RunCommand,
@@ -277,6 +279,7 @@ def _run_command(
     facts: PathFacts,
     authority: TaskAuthority,
     reference: CommandPolicy | None,
+    protected_path: Callable[[str], bool] | None,
 ) -> bool:
     commands = perms.commands
     shell = scan(call.command)
@@ -284,7 +287,14 @@ def _run_command(
     words = parsed.commands if parsed.supported else None
     if words is None:
         decisions.ask("unsupported_syntax", parsed.error or "unsupported shell syntax")
-    found = classify(call, roots=roots, facts=facts, authority=authority, words=words)
+    found = classify(
+        call,
+        roots=roots,
+        facts=facts,
+        authority=authority,
+        words=words,
+        inspect_shell_paths=protected_path is not None,
+    )
     _protected(decisions, found.paths, roots)
     if commands.mode is CommandMode.NONE:
         decisions.deny("commands_disabled", "C1", "commands are disabled")
@@ -309,10 +319,46 @@ def _run_command(
         decisions.ask(rule, reason)
     _operations(decisions, perms, found, authority)
     _network(decisions, perms, found)
+    if protected_path is not None:
+        for path in found.reads:
+            _paths(decisions, perms.fs_read, path, roots)
+        _check_checkout_paths(decisions, perms, found, roots, facts, authority, protected_path)
     listed = _command_asks(decisions, commands, shell, texts, words)
     if commands.mode is CommandMode.ALLOWLIST:
         return listed
     return _reference_allowlisted(reference, shell, texts, words)
+
+
+def _check_checkout_paths(
+    decisions: _Decisions,
+    perms: PermissionSet,
+    found: Classification,
+    roots: ScopeRoots,
+    facts: PathFacts,
+    authority: TaskAuthority,
+    protected_path: Callable[[str], bool],
+) -> None:
+    if decisions.denies:
+        return
+    for path in found.paths:
+        if protected_path(path):
+            decisions.deny("path_protected", path, "path is reserved by the checkout hook")
+            return
+    for path in found.deletions:
+        if path in roots.worktrees.values():
+            decisions.deny("path_protected", path, "the bound checkout itself is protected")
+            return
+        # A directory deletion must also respect path restrictions and protected descendants.
+        for entry in facts.deletion_entries(path):
+            _paths(decisions, perms.fs_write, entry, roots)
+            if protected_path(entry):
+                decisions.deny("path_protected", entry, "path is reserved by the checkout hook")
+            if decisions.denies:
+                return
+            child = classify(FileDelete(entry), roots=roots, facts=facts, authority=authority, words=None)
+            _operations(decisions, perms, child, authority)
+            if decisions.denies:
+                return
 
 
 def check_tool_call(
@@ -324,16 +370,20 @@ def check_tool_call(
     authority: TaskAuthority,
     mode: EnforcementMode,
     reference: CommandPolicy | None = None,
+    protected_path: Callable[[str], bool] | None = None,
 ) -> ToolDecision:
-    """§5.3; ``reference`` is the command policy of the built-in ``read-only`` profile (``allowlisted``
-    of step R)."""
+    """§5.3; ``reference`` supplies the read-only allowlist for step R.
+
+    Hooks pass their ``protected_path`` predicate to check recognized shell read operands
+    and inspect directory deletions against the checkout policy before execution.
+    """
     decisions = _Decisions()
     tool = tool_name(call)
     allowlisted = False
     if not tool_allowed(perms.tools, tool):
         decisions.deny("tool_not_allowed", tool, f"tool {tool} is not allowed")
     elif isinstance(call, RunCommand):
-        allowlisted = _run_command(decisions, perms, call, roots, facts, authority, reference)
+        allowlisted = _run_command(decisions, perms, call, roots, facts, authority, reference, protected_path)
     elif isinstance(call, WebAccess):
         if call.tool == "web.search" and perms.network.mode is NetworkMode.NONE:
             decisions.deny("network_denied", "web.search", "network is disabled")
@@ -348,6 +398,8 @@ def check_tool_call(
             _empty_write_scope(decisions, found.writes, roots, authority)
             _external_writes(decisions, found.writes, roots)
         _operations(decisions, perms, found, authority)
+        if protected_path is not None:
+            _check_checkout_paths(decisions, perms, found, roots, facts, authority, protected_path)
     decision = decisions.result(allowlisted=allowlisted)
     if isinstance(decision, Ask) and mode is EnforcementMode.AGENT_UNATTENDED:
         return Deny("approval_unavailable_unattended", decision.rule, decision.reason)

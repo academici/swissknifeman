@@ -70,7 +70,7 @@ Every projected path is governed by an explicit `ManagedBoundary` (`managed_file
   - `managed_block` preserves all text and line endings outside `<!-- skm:begin id=... -->` / `<!-- skm:end id=... -->` byte-for-byte.
   - `merged_json` preserves foreign keys (including explicit `false` values such as `"includeCoAuthoredBy": false`) and keeps user hook entries in order ahead of `skm-hook` entries. JSON with comments (JSONC) is reported as `boundary_invalid` (`INTEGRATION_BOUNDARY_INVALID`) rather than overwritten.
   - `merged_toml` replaces only owned top-level keys and owned `[table]` sections while preserving foreign comments and foreign tables byte-for-byte.
-- **Permission profiles**: `integrations.permission_profile` resolves `observe`, `workspace_contained` (default), or `trusted_full_access`. `trusted_full_access` requires host setting `integrations.trusted_full_access.allowed = true`; otherwise resolution narrows to `workspace_contained` with warning diagnostic `INTEGRATION_TRUSTED_REFUSED`. No legacy auto-detection exists.
+- **Permission profiles**: `integrations.permission_profile` resolves `observe`, `workspace_contained` (default), or `trusted_full_access` for client projections. `trusted_full_access` requires host setting `integrations.trusted_full_access.allowed = true`; otherwise resolution narrows to `workspace_contained` with warning diagnostic `INTEGRATION_TRUSTED_REFUSED`. The interactive hook uses `policy.interactive.profile`, with a read-only ceiling for `observe`. [Interactive project file access](../guides/integrations.md#interactive-project-file-access)
 
 ## Native Hook Surfaces, Event Kinds, and Wire Codecs
 
@@ -79,7 +79,7 @@ Built-in `HookSurfaceId` bindings per target:
 | Hook Surface | Class | `claude_code` | `codex` | `cursor` | `grok` |
 |---|---|---|---|---|---|
 | `lifecycle.git_guardrails` | `enforcement` | `PreToolUse` (`Bash`) | `PreToolUse` (`^Bash$`) | `beforeShellExecution` (`\bgit\b`) | `PreToolUse` (`^Bash$`) |
-| `security.safe_dirs` | `enforcement` | `PreToolUse` (`Bash`) | `PreToolUse` (`^Bash$`) | `beforeShellExecution` | `PreToolUse` (`^Bash$`) |
+| `security.safe_dirs` | `enforcement` | `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `PreToolUse` (`^Bash$`, `^apply_patch$`) | `beforeShellExecution` | `PreToolUse` (`^Bash$`) |
 | `lifecycle.plan_guard` | `enforcement` | `PreToolUse` (`Edit\|Write\|MultiEdit`) | `PreToolUse` (`^apply_patch$`) | `preToolUse` (`^(Write\|Delete)$`) | `PreToolUse` (`^apply_patch$`) |
 | `lifecycle.pack_guard` | `enforcement` | `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit`) | `PreToolUse` (`^apply_patch$`) | `preToolUse` (`^(Write\|Delete\|Task\|MCP:.*)$`) | `PreToolUse` (`^apply_patch$`) |
 | `lifecycle.changelog_gate` | `enforcement` | `PreToolUse` (`Bash`) | `PreToolUse` (`^Bash$`) | `beforeShellExecution` (`git.*commit`) | `PreToolUse` (`^Bash$`) |

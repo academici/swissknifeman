@@ -9,7 +9,7 @@ own right (execution ownership). The managed-file and changelog guards serve int
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -233,13 +233,21 @@ def check_tool_call(
     facts: PathFacts,
     authority: TaskAuthority,
     mode: EnforcementMode,
+    protected_path: Callable[[str], bool] | None = None,
 ) -> ToolDecision:
     from .application.composition import builtin_profiles
     from .domain.tool_call import check_tool_call as _check_tool_call
 
     reference = builtin_profiles()["read-only"].permissions.commands
     return _check_tool_call(
-        perms, call, roots=roots, facts=facts, authority=authority, mode=mode, reference=reference
+        perms,
+        call,
+        roots=roots,
+        facts=facts,
+        authority=authority,
+        mode=mode,
+        reference=reference,
+        protected_path=protected_path,
     )
 
 
@@ -247,6 +255,12 @@ def narrow(perms: PermissionSet, layer: PermissionLayer) -> PermissionSet:
     from .domain.permission_set import narrow as _narrow
 
     return _narrow(perms, layer)
+
+
+def read_only_layer() -> PermissionLayer:
+    from .application.composition import read_only_layer as _read_only_layer
+
+    return _read_only_layer()
 
 
 def permission_set_from_view(view: object) -> PermissionSet:
@@ -372,6 +386,7 @@ def effective_permissions(
     role_layer: PermissionLayer | None,
     task_layer: PermissionLayer | None,
     allow_unconfined: bool,
+    interactive: bool = False,
 ) -> PermissionSet:
     """Composition of §5.1 on the caller's live configuration; reads no repository."""
     from .application.composition import compose_effective
@@ -383,6 +398,7 @@ def effective_permissions(
         role_layer=role_layer,
         task_layer=task_layer,
         allow_unconfined=allow_unconfined,
+        interactive=interactive,
     )
 
 
@@ -532,7 +548,7 @@ __all__ = [
     "check_tool_call", "effective_permissions", "forbidden_paths_layer", "git_guard_check",
     "intent_scope_id", "is_subset",
     "isolation_grants", "managed_guard_verdict", "managed_hit", "narrow", "permission_set_from_view",
-    "permission_set_to_view", "permissions_digest", "propose_intent", "record_outcome",
+    "permission_set_to_view", "permissions_digest", "propose_intent", "read_only_layer", "record_outcome",
     "representable_paths", "require_approved", "rm_is_safe", "rm_targets", "task_authority",
     "task_authority_from_view", "tool_allowed",
 ]

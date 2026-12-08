@@ -8,7 +8,7 @@ from skm.kernel.gateways import host_gateway
 from skm.kernel.ports_uow import repository_port
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from datetime import datetime
 
     from skm.kernel.ids import ScopeId, ToolIntentId, WorkspaceId
@@ -81,6 +81,7 @@ class PathFacts(Protocol):
     def is_null_device(self, path: str) -> bool: ...
     def origins(self, path: str) -> frozenset[PathOrigin]: ...
     def expand(self, pattern: str, cwd: str) -> tuple[str, ...] | None: ...
+    def deletion_entries(self, path: str) -> Iterable[str]: ...
 
 
 @host_gateway

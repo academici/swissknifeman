@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import fnmatch
 import posixpath
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
@@ -157,6 +157,7 @@ class PathFacts(Protocol):
     def is_null_device(self, path: str) -> bool: ...
     def origins(self, path: str) -> frozenset[PathOrigin]: ...
     def expand(self, pattern: str, cwd: str) -> tuple[str, ...] | None: ...
+    def deletion_entries(self, path: str) -> Iterable[str]: ...
 
 
 _UNKNOWN_ORIGINS = frozenset({PathOrigin.TRACKED, PathOrigin.FOREIGN_UNTRACKED})
@@ -207,6 +208,9 @@ class StaticPathFacts:
         absolute = posixpath.normpath(posixpath.join(cwd or "/", pattern))
         found = tuple(sorted(name for name in self.origins_by_path if fnmatch.fnmatchcase(name, absolute)))
         return None if len(found) > self.max_glob_matches else found
+
+    def deletion_entries(self, path: str) -> Iterable[str]:
+        return (name for name in self.origins_by_path if name.startswith(path.rstrip("/") + "/"))
 
 
 @dataclass(frozen=True, slots=True)

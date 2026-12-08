@@ -148,6 +148,58 @@ Start `skm-hookd` under the same local user account as the coding client before 
 - Bubblewrap, Seatbelt and container launchers refuse filesystem grants overlapping the daemon's runtime directory. Landlock alone confines writes. Child processes that need socket isolation require a filesystem-isolating profile or companion.
 - Denials and observations buffer locally beneath `<state_dir>/hook-profiles` with mode `0600` and drain on healthy hook runs.
 
+### Interactive project file access
+
+Set `policy.interactive.profile` from the linked project checkout. The command accepts an
+explicit `--scope project:<uuid>` when selecting a different project.
+
+```sh
+# Full file access within the checkout (default)
+skm config set policy.interactive.profile project-full-access --scope project --yes
+
+# Preserve conservative deletion rules
+skm config set policy.interactive.profile workspace-contained --scope project --yes
+```
+
+`project-full-access` allows ordinary file reads, creation, edits and deletions in the
+bound checkout, including tracked, untracked and ignored files and build directories.
+`workspace-contained` requires trusted provenance or task authority for the corresponding
+deletion operations. Interactive hooks treat file origins as unknown, so this profile
+rejects deletions when ownership cannot be proved.
+
+In strict mode, the hook checks resolved paths against the bound checkout. It protects
+the checkout root from deletion, reserves `.skm/` and legacy `.swissknifeman/` for SKM
+and blocks direct changes to Git metadata.
+Deleting a directory also checks its contents against protected paths and write
+restrictions. Secret-file rules, Git discard and push rules, and the other hook
+surfaces continue to apply. Give the hook explicit paths for deletions whose targets
+it cannot determine, such as a computed `find -delete` selection. The hook checks
+native file operations and recognized shell operands before execution. The client
+sandbox remains responsible for confining running programs and their children.
+
+`integrations.permission_profile` still controls projected client permissions.
+`observe` also forces read-only hook policy, and `trusted_full_access` retains its
+host opt-in for the client and grants no additional hook file access. The hook
+rejects policy profiles that require unconfined host access. Instance and
+workspace settings inherit through the work chain. Use a config lock to enforce a
+profile centrally. All applicable `policy.restrictions` and `policy.ceiling.*` limits
+continue to narrow the effective policy. The hook-policy response lists the
+selected profile and layers under `permissions.sources`.
+
+On upgrade, projects that inherit the schema default start using
+`project-full-access`. An explicit `policy.interactive.profile` at any applicable
+scope is retained and now governs the hook. This includes an existing
+`workspace-contained` value. A pre-existing custom profile named `project-full-access`
+keeps precedence. Rename it to select the built-in profile. The unattended
+`policy.default_profile` retains its previous default.
+
+For an existing installation, upgrade the hook daemon and the SKM backend that
+answers hook-policy requests, then restart the daemon once to load the upgrade.
+An installed Codex `security.safe_dirs` registration works with the new policy.
+Later profile changes apply on the next blocking hook call in the same client
+session. That call refreshes the policy snapshot even within its TTL. Workflow
+and observation hooks still use the host's configured TTL.
+
 ## Custom Hook Subscriptions and Webhooks (`skm hooks`)
 
 Subscriptions live in configuration key `hooks.subscriptions` (requires `hook.manage` permission) and split cleanly by execution plane:

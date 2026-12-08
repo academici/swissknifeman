@@ -49455,7 +49455,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "profile": {
-                    "description": "Permission profile evaluated by client hooks of interactive sessions (skm-hook).",
+                    "description": "Profile evaluated by interactive client hooks. project-full-access allows checkout deletions regardless of origin; workspace-contained preserves conservative deletion rules.",
                     "pattern": "^[a-z][a-z0-9-]{1,40}$",
                     "type": "string",
                     "x-skm": {

@@ -15,6 +15,7 @@ __all__ = [
     "DOCKER_HEADS",
     "DOCKER_SOCKETS",
     "EXTERNAL_SERVICE_HEADS",
+    "FILE_READ_HEADS",
     "FORGE_GH_NOUNS",
     "FORGE_GH_VERBS",
     "FORGE_GLAB_NOUNS",
@@ -23,6 +24,7 @@ __all__ = [
     "INLINE_FLAGS",
     "INSTALL_RULES",
     "NETWORK_HEADS",
+    "PGREP_VALUE_OPTIONS",
     "PROJECTION_CARRIER_HEADS",
     "PUBLISH_RULES",
     "SECRET_BASENAME_EXCEPTIONS",
@@ -37,7 +39,46 @@ DELETE_HEADS: Final = frozenset({"rm", "rmdir", "unlink", "shred"})
 WRITE_HEADS: Final = frozenset(
     {"tee", "cp", "mv", "install", "ln", "rsync", "touch", "truncate", "mkdir", "chmod", "chown", "chgrp"}
 )
+FILE_READ_HEADS: Final = frozenset(
+    {"cat", "head", "tail", "ls", "stat", "file", "wc", "readlink", "realpath"}
+)
 IN_PLACE_EDITORS: Final = frozenset({"sed", "perl", "yq"})
+
+# procps pgrep takes one regular expression. Its option values can have
+# different roles, in particular -F/--pidfile names an input file.
+PGREP_VALUE_OPTIONS: Final = frozenset(
+    [
+        "-d",
+        "--delimiter",
+        "-g",
+        "--pgroup",
+        "-G",
+        "--group",
+        "-O",
+        "--older",
+        "-P",
+        "--parent",
+        "-s",
+        "--session",
+        "--signal",
+        "-t",
+        "--terminal",
+        "-u",
+        "--euid",
+        "-U",
+        "--uid",
+        "-F",
+        "--pidfile",
+        "-r",
+        "--runstates",
+        "--cgroup",
+        "--ns",
+        "--nslist",
+        "--env",
+        "--queue",
+    ]
+)
+
 
 FORGE_GH_NOUNS: Final = frozenset(
     {

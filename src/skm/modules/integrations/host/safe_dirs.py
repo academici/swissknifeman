@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from skm.modules.integrations.domain.hook_events import HookEventKind, NormalizedHookEvent
 from skm.modules.integrations.domain.hook_rules import (
     HookPolicyContext,
+    protected_env_path,
     safe_dirs_violation,
     safe_shell_words,
 )
@@ -35,6 +36,7 @@ def evaluate_safe_dirs(
     cwd = event.cwd or root
     if not posixpath.isabs(cwd):
         return deny("HOOK_PATH_INVALID")
+    root = state.resolve(root, "/")
     if event.kind is HookEventKind.PRE_TOOL:
         return _safe_files(state, event, root, mount, policy, context, cwd)
     if event.kind is not HookEventKind.PRE_SHELL:
@@ -65,7 +67,7 @@ def _safe_files(
     context: HookPolicyContext,
     cwd: str,
 ) -> HookPolicyContext:
-    from skm.modules.policy.public import FileDelete, FileEdit, FileWrite
+    from skm.modules.policy.public import FileDelete, FileEdit, FileRead, FileWrite
 
     if not event.paths:
         return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
@@ -75,7 +77,7 @@ def _safe_files(
     violation = safe_dirs_violation((*event.paths, *resolved.values()), ())
     if violation:
         return replace(context, safe_verdict="deny", safe_reason=violation[0], safe_message=violation[1])
-    file_calls = {"edit": FileEdit, "write": FileWrite, "delete": FileDelete}
+    file_calls = {"edit": FileEdit, "write": FileWrite, "read": FileRead, "delete": FileDelete}
     if event.file_operations:
         calls = tuple(file_calls[action](resolved[path]) for action, path in event.file_operations)
     elif event.tool_name is not None and event.tool_name in file_calls:
@@ -109,12 +111,18 @@ def _check_calls(
     facts = state.facts(root)
     for call in calls:
         result = check_tool_call(
-            permissions, call, roots=roots, facts=facts, authority=authority, mode=EnforcementMode.INTERACTIVE
+            permissions,
+            call,
+            roots=roots,
+            facts=facts,
+            authority=authority,
+            mode=EnforcementMode.INTERACTIVE,
+            protected_path=protected_env_path,
         )
         if isinstance(result, Deny):
             return replace(context, safe_verdict="deny", safe_reason=result.code)
         if isinstance(result, Ask):
-            if result.rule in {"unsupported_syntax", "unresolved_path"}:
+            if result.rule in {"unsupported_syntax", "unresolved_path", "glob_too_wide"}:
                 return replace(context, safe_verdict="deny", safe_reason="HOOK_COMMAND_INVALID")
             context = replace(context, safe_verdict="ask")
     return context

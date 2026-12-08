@@ -8,7 +8,7 @@ import os
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 from uuid import UUID
@@ -238,9 +238,11 @@ class LocalHookState:
         return str((Path(cwd) / path).resolve())
 
     def facts(self, root: str) -> Any:
+        from glob import iglob
+        from itertools import islice
+
         from skm.modules.policy.domain.operations import PathOrigin, StaticPathFacts
 
-        del root
         owner = self
 
         class Facts(StaticPathFacts):
@@ -267,6 +269,41 @@ class LocalHookState:
                 del path
                 # Interactive calls do not receive task-created provenance.
                 return frozenset({PathOrigin.TRACKED, PathOrigin.FOREIGN_UNTRACKED, PathOrigin.IGNORED})
+
+            @override
+            def expand(self, pattern: str, cwd: str) -> tuple[str, ...] | None:
+                # Shell globs are checked against the live tree. Recursive globs depend on shell options.
+                if "**" in pattern:
+                    return None
+                if pattern.startswith("~/"):
+                    pattern = owner.home + pattern[1:]
+                expanded = tuple(
+                    islice(iglob(os.path.join(cwd, pattern), include_hidden=True), self.max_glob_matches + 1)
+                )
+                if len(expanded) > self.max_glob_matches:
+                    return None
+                return expanded or (pattern,)  # Bash can pass an unmatched pattern as a literal.
+
+            @override
+            def deletion_entries(self, path: str) -> Iterator[str]:
+                # The caller has already checked the target; never walk from the checkout root or
+                # descend into symlinks. Check the entries themselves before their descendants.
+                try:
+                    if not stat.S_ISDIR(os.lstat(path).st_mode):
+                        return
+                except FileNotFoundError:
+                    return
+
+                def missing(error: OSError) -> None:
+                    if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                        raise error
+
+                device = os.stat(root).st_dev
+                for directory, dirs, files, fd in os.fwalk(path, onerror=missing, follow_symlinks=False):
+                    if os.fstat(fd).st_dev != device:
+                        raise ValueError("deletion crosses a filesystem boundary")
+                    for name in (*dirs, *files):
+                        yield os.path.join(directory, name)
 
         return Facts(home=owner.home)
 

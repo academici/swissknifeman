@@ -23,8 +23,10 @@ from fixtures.hooks.subprocess.harness import memory_daemon, native_invocation, 
 from integration.integrations.test_host_projection import env
 from skm.adapters.git.runner import GitRunner
 from skm.bootstrap.hook import evaluate, with_hook_state, write_output
-from skm.kernel.errors import Forbidden, Unauthenticated
+from skm.kernel.error_codes import ErrorCode
+from skm.kernel.errors import Forbidden, PreconditionFailed, Unauthenticated
 from skm.modules.integrations.application.queries.get_hook_policy import GetHookPolicy
+from skm.modules.integrations.generated.queries import GetDesiredProjection
 from skm.modules.integrations.host.evaluate_hook import run
 from skm.modules.integrations.host.hook_state import HookState
 from skm.modules.settings.generated.commands import SetValue
@@ -145,6 +147,18 @@ def request(
         "event_name": event_name,
         "payload": payload,
     }
+
+
+def set_hook_setting(
+    env: Any, key: str, value: Any, *, level: str = "project", locked: bool | None = None
+) -> None:
+    scope = {"level": level}
+    if level != "instance":
+        scope["scope_id"] = str(env.project_id if level == "project" else env.ws_id)
+    env.client.dispatch(
+        SetValue.from_json({"scope": scope, "key": key, "value": value, "confirmed": True, "locked": locked}),
+        idempotency_key=env.client.new_idempotency_key(),
+    )
 
 
 @pytest.mark.parametrize("target", ["claude_code", "codex", "cursor", "grok"])
@@ -363,7 +377,7 @@ def test_codex_patch_command_still_blocks_managed_paths(hook_env: Any) -> None:
     }
     assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
     req["surface"] = "security.safe_dirs"
-    for path in ("../outside", ".env"):
+    for path in ("../outside", ".env", ".git/config", ".skm/project.json"):
         req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch"
         assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
     req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"
@@ -375,9 +389,17 @@ def test_codex_patch_command_still_blocks_managed_paths(hook_env: Any) -> None:
     via_link = hook_env.checkout_dir / "link" / ".." / "file"
     req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n*** Add File: {via_link}\n+x\n*** End Patch"
     assert run(hook_env.ctx, req, live=True).get("reason_code") == "HOOK_PATH_INVALID"
-    for header in ("*** Delete File: foreign.txt", "*** Update File: foreign.txt\n*** Move to: moved.txt"):
-        req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n{header}\n*** End Patch"
+    deletion = "*** Begin Patch\n*** Delete File: foreign.txt\n*** End Patch"
+    req["payload"]["tool_input"]["command"] = deletion
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "none"
+    set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+    for patch in (
+        deletion,
+        "*** Begin Patch\n*** Update File: foreign.txt\n*** Move to: moved.txt\n*** End Patch",
+    ):
+        req["payload"]["tool_input"]["command"] = patch
         assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    set_hook_setting(hook_env, "policy.interactive.profile", "project-full-access")
     hook_env.client.dispatch(
         SetValue.from_json(
             {
@@ -392,22 +414,15 @@ def test_codex_patch_command_still_blocks_managed_paths(hook_env: Any) -> None:
     )
     req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"
     assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    query = GetHookPolicy.from_json({"project_id": str(hook_env.project_id), "target": "codex"})
+    sources = hook_env.client.ask(query)["permissions"]["sources"]
+    assert sources[0] == "profile:project-full-access@1.0.0"
+    assert "profile:read-only@1.0.0" in sources
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="interactive hooks lack trusted file creation provenance")
-def test_interactive_copy_created_file_can_be_deleted_without_allowing_foreign(hook_env: Any) -> None:
-    root = hook_env.checkout_dir
-    (root / "source").write_text("source")
-    copy = request(hook_env, surface="security.safe_dirs", command="cp source own", target="codex")
-    assert run(hook_env.ctx, copy, live=True)["verdict"] == "none"
-    shutil.copyfile(root / "source", root / "own")
-    own = request(hook_env, surface="security.safe_dirs", command="rm own", target="codex")
-    assert run(hook_env.ctx, own, live=True)["verdict"] == "none"
-
-
-@pytest.mark.parametrize("env", ["memory"], indirect=True)
-def test_interactive_foreign_file_delete_still_denied(hook_env: Any) -> None:
+def test_restricted_interactive_foreign_file_delete_still_denied(hook_env: Any) -> None:
+    set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
     (hook_env.checkout_dir / "foreign").write_text("foreign")
     req = request(hook_env, surface="security.safe_dirs", command="rm foreign", target="codex")
     assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
@@ -415,6 +430,7 @@ def test_interactive_foreign_file_delete_still_denied(hook_env: Any) -> None:
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)
 def test_copy_event_cannot_claim_file_created_by_other_process(hook_env: Any) -> None:
+    set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
     root = hook_env.checkout_dir
     (root / "source").write_text("identical")
     req = request(hook_env, surface="security.safe_dirs", command="cp source contested", target="codex")
@@ -430,6 +446,132 @@ def test_copy_event_cannot_claim_file_created_by_other_process(hook_env: Any) ->
     run(hook_env.ctx, post, live=True)
     deletion = request(hook_env, surface="security.safe_dirs", command="rm contested", target="codex")
     assert run(hook_env.ctx, deletion, live=True)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_interactive_checkout_profile_in_native_codex_hook(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = hook_env.checkout_dir
+    (root / ".gitignore").write_text("target/\n")
+    (root / "target").mkdir()
+    (root / "target/artifact").touch()
+    (root / "untracked").touch()
+    invocation = native_invocation(hook_env, "codex", surface="security.safe_dirs")
+    state = hook_env.ctx.gateways.get(HookState)
+    desired = GetDesiredProjection(
+        project_id=hook_env.project_id, checkout_binding_id=hook_env.binding_id, target="codex"
+    )
+    projection = hook_env.client.ask(desired)
+
+    def check(command: str, exit_code: int) -> None:
+        invocation.payload["tool_input"]["command"] = command
+        result, _ = invocation.execute()
+        assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+        assert result.returncode == exit_code, (command, result.stderr)
+
+    with (
+        runtime_environment(invocation.environ) as environ,
+        memory_daemon(environ, hook_env.ctx, monkeypatch),
+    ):
+        invocation.environ = environ
+        for path in ("src/app.py", "untracked", "target/artifact"):
+            check(f"rm -- {path}", 0)
+        check("rm -rf target", 0)
+        check("rm target/art*", 0)
+        policy = state.load(str(hook_env.project_id), "codex")
+        assert policy["permissions"]["sources"][0] == "profile:project-full-access@1.0.0"
+        generation = policy["generation"]
+        set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+        assert state.load(str(hook_env.project_id), "codex")["generation"] == generation
+        check("rm -- target/artifact", 2)
+        policy = state.load(str(hook_env.project_id), "codex")
+        assert policy["generation"] > generation
+        assert policy["permissions"]["sources"][0] == "profile:workspace-contained@1.0.0"
+        audit = json.loads((state.folder / "audit.jsonl").read_text().splitlines()[-1])
+        assert audit["records"][0]["call_summary"] == "security.safe_dirs"
+        assert audit["records"][0]["rule"] == "operation_denied"
+        assert "target/artifact" not in json.dumps(audit)
+        changed = hook_env.client.ask(desired)
+        assert changed.profile == projection.profile
+        assert changed.permissions == projection.permissions
+        set_hook_setting(hook_env, "policy.interactive.profile", "project-full-access")
+        check("rm -- target/artifact", 0)
+        assert (root / "target/artifact").exists()
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_interactive_full_access_keeps_checkout_boundaries_and_path_restrictions(hook_env: Any) -> None:
+    root = hook_env.checkout_dir
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (outside / "file").touch()
+    (root / "link-outside").symlink_to(outside, target_is_directory=True)
+    (root / "dev").mkdir()
+    (root / "dev/.git").touch()
+    (root / "build").mkdir()
+    (root / "build/.env.production").touch()
+    (root / "alias-state").symlink_to(".skm", target_is_directory=True)
+
+    def verdict(command: str) -> str:
+        return str(
+            run(hook_env.ctx, request(hook_env, "security.safe_dirs", command, "codex"), live=True)["verdict"]
+        )
+
+    for command in (
+        "rm ../outside/file",
+        "rm -rf link-outside",
+        "rm link-*/file",
+        "touch link-outside/../other",
+        "cat link-outside/file",
+        "cp ../outside/file copy",
+        "cat < ../outside/file",
+        "rm -rf .",
+        "rm -rf dev",
+        "rm -rf build",
+        "rm -rf .skm",
+        "rm -rf .swissknifeman",
+        "rm alias-state/project.json",
+        "echo x > .git/config",
+        "find ../outside -delete",
+        "xargs unlink < src/app.py",
+        "git clean -fd",
+    ):
+        assert verdict(command) == "deny", command
+
+    (root / "cache").mkdir()
+    (root / "cache/protected").touch()
+    set_hook_setting(
+        hook_env,
+        "policy.restrictions",
+        [{"fs": {"write": {"deny": [{"scope": "worktree", "pattern": "cache/protected"}]}}}],
+        level="workspace",
+    )
+    assert verdict("rm -rf cache") == "deny"
+    assert verdict("touch cache/new") == "none"
+    set_hook_setting(
+        hook_env,
+        "policy.restrictions",
+        [{"operations": {"delete_foreign_untracked": {"decision": "deny"}}}],
+        level="instance",
+    )
+    assert verdict("rm src/app.py") == "deny"
+    set_hook_setting(hook_env, "policy.ceiling.shell", False, level="instance")
+    assert verdict("touch file") == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_interactive_profile_inherits_workspace_lock(hook_env: Any) -> None:
+    set_hook_setting(
+        hook_env, "policy.interactive.profile", "workspace-contained", level="workspace", locked=True
+    )
+    policy_query = GetHookPolicy.from_json({"project_id": str(hook_env.project_id), "target": "codex"})
+    assert (
+        hook_env.client.ask(policy_query)["permissions"]["sources"][0] == "profile:workspace-contained@1.0.0"
+    )
+    with pytest.raises(PreconditionFailed) as locked:
+        set_hook_setting(hook_env, "policy.interactive.profile", "project-full-access")
+    assert locked.value.code is ErrorCode.CONFIG_LOCKED
 
 
 @pytest.mark.usefixtures("git_plumbing")

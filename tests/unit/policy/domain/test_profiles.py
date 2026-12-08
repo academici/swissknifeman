@@ -15,6 +15,7 @@ from skm.modules.policy.application.composition import (
     compose_effective,
     denylist_pattern,
     forbidden_paths_layer,
+    resolve_profile,
     restriction_layers,
     task_authority_from,
 )
@@ -50,7 +51,7 @@ def registry() -> SchemaRegistry:
     return SchemaRegistry.load_default()
 
 
-@pytest.mark.parametrize("profile_id", BUILTIN_PROFILE_IDS)
+@pytest.mark.parametrize("profile_id", [*BUILTIN_PROFILE_IDS, "project-full-access"])
 def test_builtin_profiles_pass_the_schema_and_parse(registry: SchemaRegistry, profile_id: str) -> None:
     doc = document(profile_id)
     assert registry.validate(PROFILE_URN, doc) == ()
@@ -263,6 +264,31 @@ def test_interactive_profile_key() -> None:
         config, profile_id=None, role_layer=None, task_layer=None, allow_unconfined=False, interactive=True
     )
     assert perms.sources[0].startswith("profile:read-only@")
+
+
+def test_project_full_access_keeps_non_file_rules_and_is_interactive_only() -> None:
+    config = CatalogConfig()
+    full = resolve_profile(config, "project-full-access", interactive=True).permissions
+    restricted = resolve_profile(config, "workspace-contained").permissions
+    assert full.commands == restricted.commands
+    assert full.network == restricted.network
+    assert full.tools == restricted.tools
+    assert full.external_effects == restricted.external_effects
+    assert full.allowed_isolation == restricted.allowed_isolation
+    assert {name for name, rule in full.operations.items() if rule != restricted.operations[name]} == {
+        OperationName.DELETE_TRACKED,
+        OperationName.DELETE_FOREIGN_UNTRACKED,
+    }
+    with pytest.raises(ValidationFailed, match="unknown policy profile"):
+        resolve_profile(config, "project-full-access")
+
+
+def test_project_full_access_preserves_a_preexisting_custom_profile_of_the_same_name() -> None:
+    profile_id = "project-full-access"
+    custom = document("read-only") | {"id": profile_id}
+    config = CatalogConfig({"policy.profiles": {profile_id: custom}})
+    profile = resolve_profile(config, profile_id, interactive=True)
+    assert profile.permissions == parse_profile(custom).permissions
 
 
 def test_ceiling_layer_from_catalog_defaults() -> None:

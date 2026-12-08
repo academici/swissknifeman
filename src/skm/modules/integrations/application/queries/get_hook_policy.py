@@ -24,7 +24,16 @@ from skm.modules.integrations.generated.queries import get_hook_policy_from_json
 from skm.modules.integrations.generated.settings import IntegrationsSettings
 from skm.modules.integrations.generated.views import hook_policy_view_from_json
 from skm.modules.integrations.ports import ProjectionRepository
-from skm.modules.policy.public import effective_permissions, permission_set_to_view, task_authority
+from skm.modules.policy.public import (
+    PathPolicy,
+    PathRule,
+    PathScope,
+    PermissionLayer,
+    effective_permissions,
+    permission_set_to_view,
+    read_only_layer,
+    task_authority,
+)
 from skm.modules.workspace import public as workspace
 
 if TYPE_CHECKING:
@@ -32,6 +41,21 @@ if TYPE_CHECKING:
     from skm.kernel.ports_uow import UnitOfWork
 
 __all__ = ["SPEC", "GetHookPolicy", "HookPolicyView", "handle"]
+
+_RESERVED_DIRS = (".skm", ".swissknifeman")
+_RESERVED_PATHS = tuple(f"{directory}/**" for directory in _RESERVED_DIRS)
+_CHECKOUT_ACCESS = PathPolicy((PathRule(PathScope.WORKTREE, "**"),), ())
+_HOOK_BOUNDARY = PermissionLayer(
+    source="interactive-checkout",
+    fs_read=_CHECKOUT_ACCESS,
+    fs_write=PathPolicy(
+        _CHECKOUT_ACCESS.allow,
+        tuple(
+            PathRule(PathScope.WORKTREE, path)
+            for path in ("**/.git", "**/.git/**", *_RESERVED_DIRS, *_RESERVED_PATHS)
+        ),
+    ),
+)
 
 
 class GetHookPolicy(dict[str, Any]):
@@ -70,10 +94,11 @@ def handle(query: GetHookPolicy, ctx: QueryContext, uow: UnitOfWork) -> HookPoli
         uow,
         scope_chain=workspace.scope_chain(uow, ScopeId(project)),
         config=ctx.config,
-        profile_id="read-only" if settings.permission_profile.value == "observe" else "workspace-contained",
-        role_layer=None,
-        task_layer=None,
+        profile_id=None,
+        role_layer=read_only_layer() if settings.permission_profile.value == "observe" else None,
+        task_layer=_HOOK_BOUNDARY,
         allow_unconfined=False,
+        interactive=True,
     )
     repo = uow.repo(ProjectionRepository)
     target = TargetId(query["target"])
@@ -113,7 +138,7 @@ def handle(query: GetHookPolicy, ctx: QueryContext, uow: UnitOfWork) -> HookPoli
             "hook_modes": {key: value.value for key, value in settings.hooks.mode.items()},
             "permissions": permission_set_to_view(perms),
             **capabilities,
-            "reserved_paths": [".skm/**"],
+            "reserved_paths": list(_RESERVED_PATHS),
             "managed_file_paths": sorted(repo.managed_file_paths(project, target)),
             "changelog": {
                 "code_globs": ["src/**", "web/**", *(f"*{suffix}" for suffix in suffixes)],

@@ -47,7 +47,7 @@ def _start(ctx: QueryContext, query: ExplainPermissions) -> tuple[PermissionSet,
             "no policy profile is configured",
             details={"profile_id": None, "reason": "unknown_profile"},
         )
-    profile = resolve_profile(ctx.config, chosen)
+    profile = resolve_profile(ctx.config, chosen, interactive=query.interactive)
     unconfined = allow_unconfined(ctx.config)
     if profile.requires_host_flag and not unconfined:
         raise Forbidden(

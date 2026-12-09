@@ -167,19 +167,13 @@ def protected_result(args: argparse.Namespace, stdin: TextIO, environ: Mapping[s
 
 
 def _exchange_when_ready(environ: Mapping[str, str], request: bytes, deadline: float) -> bytes:
-    """Wait briefly for a replacement socket during daemon restart."""
-    connect_until = min(deadline, monotonic() + 1.5)
-    while True:
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError("hookd deadline exceeded")
+    """Use the client's transport budget for foreground daemon restarts as well as replies."""
+    while (remaining := deadline - monotonic()) > 0:
         try:
             return exchange(environ, request, timeout=remaining)
         except (FileNotFoundError, ConnectionRefusedError):
-            wait = connect_until - monotonic()
-            if wait <= 0:
-                raise
-            sleep(min(wait, 0.05))
+            sleep(max(0, min(deadline - monotonic(), 0.05)))
+    raise TimeoutError("hookd deadline exceeded")
 
 
 _SAFE_GIT_ENV = frozenset({"GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"})

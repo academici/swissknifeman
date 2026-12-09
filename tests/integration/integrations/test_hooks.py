@@ -6,6 +6,7 @@ import argparse
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -451,6 +452,52 @@ def test_copy_event_cannot_claim_file_created_by_other_process(hook_env: Any) ->
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_native_interactive_worktree_add_keeps_project_boundaries(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    root = hook_env.checkout_dir
+    state = hook_env.ctx.gateways.get(HookState)
+    scratch = state.scratch(str(hook_env.project_id), create=True)
+    assert scratch is not None
+    request.addfinalizer(lambda: shutil.rmtree(scratch))
+    linked = Path(scratch) / "linked checkout"
+    invocation = native_invocation(hook_env, "codex", surface="security.safe_dirs")
+
+    def check(command: str, expected: int) -> None:
+        invocation.payload["tool_input"]["command"] = command
+        result, _ = invocation.execute()
+        assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+        assert result.returncode == expected, (command, result.stderr)
+
+    with (
+        runtime_environment(invocation.environ) as environ,
+        memory_daemon(environ, hook_env.ctx, monkeypatch),
+    ):
+        invocation.environ = environ
+        check("git switch -c topic HEAD", 0)
+        check(f"git worktree add -b topic {shlex.quote(str(linked))} HEAD", 0)
+        git(root, "worktree", "add", "-b", "topic", str(linked), "HEAD")
+        try:
+            assert git(linked, "branch", "--show-current") == "topic"
+        finally:
+            git(root, "worktree", "remove", str(linked))
+        check("git worktree add --detach build/linked HEAD", 0)
+        check("git worktree add --detach ../outside HEAD", 2)
+        check("git worktree add --detach .git/linked HEAD", 2)
+        check("git worktree add --detach .skm/linked HEAD", 2)
+        check("git worktree add --detach .env HEAD", 2)
+        check("git worktree add --force --detach build/linked HEAD", 2)
+        check("git worktree add -B topic build/linked HEAD", 2)
+        check("git worktree add --detach build/linked HEAD && git reset --hard", 2)
+        set_hook_setting(
+            hook_env,
+            "policy.restrictions",
+            [{"fs": {"write": {"deny": [{"scope": "worktree", "pattern": "build/**"}]}}}],
+        )
+        check("git worktree add --detach build/linked HEAD", 2)
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
 def test_native_interactive_push_and_git_rm(hook_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     root = hook_env.checkout_dir
     git(root, "branch", "-M", "feature")
@@ -730,6 +777,9 @@ def test_native_interactive_remote_and_scratch_are_project_scoped(
         check(second, f"touch {own_scratch}/file", 2)
         check(first, f"cat {other_scratch}/file", 2)
         check(first, f"cat {own_scratch}/link/file", 2)
+        check(second, f"git worktree add --detach {other_scratch}/checkout HEAD", 0)
+        check(second, f"git worktree add --detach {own_scratch}/checkout HEAD", 2)
+        check(first, f"git worktree add --detach {own_scratch}/link/checkout HEAD", 2)
         Path(own_scratch).chmod(0o755)
         check(first, f"touch {own_scratch}/file", 2)
         Path(own_scratch).chmod(0o700)

@@ -580,7 +580,10 @@ class _Shell:
             operation = _GIT_OPERATIONS.get(violation.id, _DISCARD)
             self.c.hit(operation, violation.command, f"K7 git guard {violation.id}")
         config, sub, args = split_globals(command.argv[1:])
-        if "core.hookspath" in config or git_dir_change(sub, args):
+        destination = self.c.roots.git_worktree_destination
+        if destination is not None and sub == "worktree" and args[:1] == ["add"]:
+            self.c.write(destination, "git worktree add destination")
+        elif "core.hookspath" in config or git_dir_change(sub, args):
             self.c.hit(OperationName.MODIFY_GIT_DIR, " ".join(command.argv), f"K8 git {sub or ''}".strip())
 
     def _services(self, command: SimpleCommand) -> None:

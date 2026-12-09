@@ -139,7 +139,23 @@ skm token create native-hooks --scope "workspace:${workspace_id}" --expires-in 1
 
 Start `skm-hookd` under the same local user account as the coding client before using enforcement hooks. Run it in the foreground or under a per-user service supervisor with the same `XDG_RUNTIME_DIR` as the client. Set `SKM_INSTANCE` to the verified profile name in both environments when using a named profile. Use `--bootstrap /path/to/bootstrap.toml` for a custom bootstrap location.
 
-- The endpoint is `${XDG_RUNTIME_DIR}/skm/hookd.sock`. When `XDG_RUNTIME_DIR` is unset or empty, the daemon uses `~/.skm-hookd/hookd.sock` under the effective user's account home. The runtime directory and socket must be user-owned with modes `0700` and `0600`. Both endpoints verify the peer UID. Managed shutdown (`SIGINT` or `SIGTERM`) removes the socket. After an abrupt termination, verify that the daemon has stopped before removing a stale socket and restarting.
+On Linux with a user service named `skm-hookd.service`, install the socket unit
+from the SKM package. Systemd holds the endpoint and queues new requests across
+daemon restarts. Keep the socket unit running during SKM upgrades.
+
+```sh
+mkdir -p ~/.config/systemd/user
+skm-hookd --systemd-socket-unit > ~/.config/systemd/user/skm-hookd.socket
+systemctl --user daemon-reload
+systemctl --user stop skm-hookd.service
+systemctl --user enable --now skm-hookd.socket
+```
+
+Leave the daemon service free to start as soon as the socket receives a call.
+If the local control plane declares ordering against the daemon, change it to
+start the socket unit instead.
+
+- The endpoint is `${XDG_RUNTIME_DIR}/skm/hookd.sock`. When `XDG_RUNTIME_DIR` is unset or empty, the daemon uses `~/.skm-hookd/hookd.sock` under the effective user's account home. The runtime directory and socket must be user-owned with modes `0700` and `0600`. Both endpoints verify the peer UID. A foreground daemon removes its own socket on managed shutdown (`SIGINT` or `SIGTERM`). After an abrupt termination, verify that the foreground daemon has stopped before removing a stale socket and restarting.
 - Enforcement uses live project policy. An unreachable daemon, invalid payload or reply, backend error, or expired deadline yields a client-native denial. The local request budget defaults to `8000 ms` for concurrent Codex hooks and `2000 ms` for other clients and can be set with `SKM__INTEGRATIONS__HOOK__TIMEOUT_MS`. Workflow and observation hooks still use the in-process evaluator and its policy cache where applicable.
 - For Claude Code, put the executable used to start the session on the hook's trusted `PATH`. The hook probes `claude --version` and refuses enforcement below `2.1.295` or when the version is unavailable. Reapply the projection after upgrading so Claude also blocks hook startup failures and timeouts via `onFailure: "block"`. [Claude Code hooks reference](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)
 - With `security.safe_dirs` in strict mode, a native Docker command needs `docker_socket` in both the effective instance/workspace ceiling (`policy.access_capabilities.allowed`) and the selected project's grant (`policy.access_capabilities.granted`). The daemon reads that intersection on each enforcement call. This setting governs the hook decision. The container launcher separately checks every host mount and rejects daemon sockets.
@@ -217,6 +233,11 @@ branch deletion, mirrors, and bulk push flags are blocked by the interactive
 guards. Unattended pushes continue to use SKM intents. When review or changelog
 checks apply, stage changes and commit in separate shell calls so the hook can
 inspect the index the commit will use.
+
+The safety hook checks a non-forced `git worktree add` against the project's
+write policy for the explicit destination. This includes a destination in the
+project's scratch directory. To start a separate hooked session in the new
+checkout, bind it using the linked-worktree procedure above.
 
 `integrations.permission_profile` still controls projected client permissions.
 `observe` also forces read-only hook policy, and `trusted_full_access` retains its

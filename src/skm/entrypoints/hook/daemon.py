@@ -6,6 +6,7 @@ import argparse
 import signal
 import sys
 from collections.abc import Sequence
+from importlib.resources import files
 
 from skm.bootstrap.hookd import run_daemon
 
@@ -15,7 +16,15 @@ __all__ = ["main"]
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="skm-hookd", allow_abbrev=False)
     parser.add_argument("--bootstrap", help="bootstrap configuration for live policy evaluation")
+    parser.add_argument(
+        "--systemd-socket-unit", action="store_true", help="print the packaged user socket unit"
+    )
     args = parser.parse_args(argv)
+    if args.systemd_socket_unit:
+        sys.stdout.write(
+            files("skm.entrypoints.hook").joinpath("skm-hookd.socket").read_text(encoding="utf-8")
+        )
+        return 0
     stopped = False
 
     def stop(_signum: int, _frame: object) -> None:

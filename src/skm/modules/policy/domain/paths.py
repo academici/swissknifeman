@@ -99,6 +99,7 @@ class ScopeRoots:
     system_libraries: tuple[str, ...] = ()  # interactive metadata listing only
     system_directory_entries: tuple[str, ...] = ()  # interactive ls -d of these exact paths
     git_rm: bool = False  # a verified native checkout with literal git rm paths
+    git_worktree_destination: str | None = None  # resolved destination of a verified worktree add
 
 
 @lru_cache(maxsize=1024)

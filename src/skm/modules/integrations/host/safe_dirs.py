@@ -48,6 +48,7 @@ class _GitCommandFacts:
     target: tuple[str, int] | None = None
     push: bool = False
     remove: bool = False
+    worktree_destination: str | None = None
 
 
 _NO_GIT_FACTS = _GitCommandFacts()
@@ -155,7 +156,7 @@ def evaluate_safe_dirs(  # noqa: PLR0913 - explicit policy and verified checkout
     if event.kind is not HookEventKind.PRE_SHELL:
         return context
 
-    from skm.modules.policy.public import RunCommand, literal_git_rm
+    from skm.modules.policy.public import RunCommand, literal_git_rm, worktree_add_path
 
     command = event.command or ""
     try:
@@ -179,6 +180,10 @@ def evaluate_safe_dirs(  # noqa: PLR0913 - explicit policy and verified checkout
         if git_target is None:
             return deny("network_denied")
         push = git_args[0] == "push"
+    worktree = worktree_add_path(command) if git_environment is not None else None
+    destination = state.resolve(worktree, cwd) if worktree is not None else None
+    if destination is not None and destination in {root, tmp}:
+        return deny("path_protected")
     return _check_calls(
         state,
         (RunCommand(command, cwd),),
@@ -187,7 +192,9 @@ def evaluate_safe_dirs(  # noqa: PLR0913 - explicit policy and verified checkout
         policy,
         context,
         tmp,
-        git=_GitCommandFacts(git_target, push, git_environment is not None and literal_git_rm(command)),
+        git=_GitCommandFacts(
+            git_target, push, git_environment is not None and literal_git_rm(command), destination
+        ),
     )
 
 
@@ -278,6 +285,7 @@ def _check_calls(
         ),
         system_directory_entries=("/sys/fs/cgroup",),
         git_rm=git.remove,
+        git_worktree_destination=git.worktree_destination,
     )
     facts = state.facts(root, tmp=tmp)
     for call in calls:

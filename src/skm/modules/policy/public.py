@@ -56,7 +56,7 @@ if TYPE_CHECKING:
         permission_set_from_document as permission_set_from_document,
     )
     from .domain.render import IsolationGrants, Violation
-    from .domain.repo_commands import literal_git_rm
+    from .domain.repo_commands import literal_git_rm, worktree_add_path
     from .domain.rm_guard import rm_is_safe, rm_targets
     from .domain.rule_ladder import GuardMode, LadderVerdict
     from .domain.tool_call import Allow, Ask, Deny, EnforcementMode, ToolDecision
@@ -139,7 +139,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     **dict.fromkeys(("GIT_NETWORK_SUBCOMMANDS", "PROJECTION_CARRIER_HEADS"), ".domain.command_classes"),
     **dict.fromkeys(("CommandMode", "CommandPolicy", "CommandRule"), ".domain.commands"),
     "GitViolation": ".domain.git_guard",
-    "literal_git_rm": ".domain.repo_commands",
+    **dict.fromkeys(("literal_git_rm", "worktree_add_path"), ".domain.repo_commands"),
     **dict.fromkeys(("FORGE_API_HOSTS", "NetworkMode", "NetworkPolicy"), ".domain.network"),
     **dict.fromkeys(
         (
@@ -556,6 +556,6 @@ __all__ = [
     "managed_guard_verdict", "managed_hit", "narrow", "permission_set_from_view",
     "permission_set_to_view", "permissions_digest", "propose_intent", "read_only_layer", "record_outcome",
     "representable_paths", "require_approved", "rm_is_safe", "rm_targets", "task_authority",
-    "task_authority_from_view", "tool_allowed",
+    "task_authority_from_view", "tool_allowed", "worktree_add_path",
 ]
 # fmt: on

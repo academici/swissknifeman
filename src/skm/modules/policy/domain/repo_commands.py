@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from . import command_classes as cc
-from .shell_words import parse
+from .shell_words import SimpleCommand, parse
 
 __all__ = [
     "forge_write",
@@ -19,17 +19,25 @@ __all__ = [
     "git_dir_change",
     "literal_git_rm",
     "remote_operand",
+    "worktree_add_path",
 ]
 
 
-def literal_git_rm(command: str) -> bool:
+def _literal_git(command: str) -> SimpleCommand | None:
     parsed = parse(command)
     if len(parsed.commands) != 1:
-        return False
+        return None
     (simple,) = parsed.commands
-    if simple.argv[:2] != ("git", "rm") or simple.depth or simple.wrappers or simple.assignments:
-        return False
+    if simple.program != "git" or simple.depth or simple.wrappers or simple.assignments:
+        return None
     if simple.read_targets or simple.redirect_targets or simple.connector not in {"", ";", "\n"}:
+        return None
+    return simple
+
+
+def literal_git_rm(command: str) -> bool:
+    simple = _literal_git(command)
+    if simple is None or simple.argv[:2] != ("git", "rm"):
         return False
     has_path = False
     literal = False
@@ -46,6 +54,34 @@ def literal_git_rm(command: str) -> bool:
         else:
             has_path = True
     return has_path
+
+
+def worktree_add_path(command: str) -> str | None:
+    """Destination of one non-forced worktree creation in the current repository."""
+    simple = _literal_git(command)
+    if simple is None or simple.argv[:3] != ("git", "worktree", "add"):
+        return None
+    if any(word.opaque or word.glob or not word.value for word in simple.words[3:]):
+        return None
+    flags = {"--detach", "--no-checkout", "--checkout", "--track", "--no-track", "--quiet", "-q"}
+    operands: list[str] = []
+    args = iter(simple.argv[3:])
+    for arg in args:
+        if arg == "--":
+            operands.extend(args)
+            break
+        if arg == "-b":
+            branch = next(args, "")
+            if not branch or branch.startswith("-"):
+                return None
+        elif arg.startswith("-"):
+            if arg not in flags:
+                return None
+        else:
+            operands.append(arg)
+    if not 1 <= len(operands) <= 2 or operands[0].startswith("~"):
+        return None
+    return operands[0]
 
 
 _RSYNC_HOST_RE = re.compile(r"(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*")

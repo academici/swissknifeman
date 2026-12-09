@@ -303,6 +303,7 @@ def test_daemon_down_uses_native_denial(
     native_deny: str,
 ) -> None:
     _claude(environ, monkeypatch, "2.1.295 (Claude Code)")
+    environ["SKM__INTEGRATIONS__HOOK__TIMEOUT_MS"] = "50"
     code, stdout, stderr = _invoke(environ, target, event)
     assert code == status
     assert "HOOK_BACKEND_UNAVAILABLE" in stdout + stderr
@@ -479,19 +480,91 @@ def test_transport_deadline_produces_native_deny(
 def test_missing_socket_during_restart_is_retried(
     environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    attempts = 0
+    elapsed = 0.0
+
+    def wait(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
 
     def exchange(_environ: object, _request: bytes, *, timeout: float) -> bytes:
-        nonlocal attempts
         assert timeout > 0
-        attempts += 1
-        if attempts == 1:
+        if elapsed < 2.5:
             raise FileNotFoundError
         return _decision()
 
+    monkeypatch.setattr(bootstrap, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(bootstrap, "sleep", wait)
     monkeypatch.setattr(bootstrap, "exchange", exchange)
     assert _invoke(environ, "codex", "PreToolUse") == (0, "", "")
-    assert attempts == 2
+    assert 2.5 <= elapsed < 2.6
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd activation is Linux-only")
+@pytest.mark.usefixtures("socket_host")
+@pytest.mark.parametrize("foreign_socket", [False, True])
+def test_activation_rejects_insecure_or_different_socket(
+    environ: dict[str, str], monkeypatch: pytest.MonkeyPatch, foreign_socket: bool
+) -> None:
+    endpoint = hookd_runtime.runtime_dir(environ) / "hookd.sock"
+    endpoint.parent.mkdir(mode=0o700)
+    with socket.socket(socket.AF_UNIX) as expected, socket.socket(socket.AF_UNIX) as other:
+        expected.bind(str(endpoint))
+        endpoint.chmod(0o600 if foreign_socket else 0o666)
+        other.bind(str(endpoint.with_name("other.sock")))
+        expected.listen()
+        other.listen()
+        fd = os.dup((other if foreign_socket else expected).fileno())
+        monkeypatch.setattr(hookd, "_LISTEN_FD", fd)
+        environ.update(LISTEN_PID=str(os.getpid()), LISTEN_FDS="1")
+        with pytest.raises(PermissionError), hookd.listen(environ):
+            pytest.fail("accepted an unsafe activation socket")
+    assert endpoint.is_socket()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd activation is Linux-only")
+@pytest.mark.usefixtures("socket_host")
+def test_activated_listener_serves_requests_queued_between_daemon_processes(environ: dict[str, str]) -> None:
+    endpoint = hookd_runtime.runtime_dir(environ) / "hookd.sock"
+    endpoint.parent.mkdir(mode=0o700)
+    worker = """
+import os, signal, sys
+from skm.adapters.integrations.hookd import listen, serve
+
+os.dup2(int(sys.argv[1]), 3)
+os.environ.update(LISTEN_PID=str(os.getpid()), LISTEN_FDS='1')
+stopped = False
+def stop(*_):
+    global stopped
+    stopped = True
+
+signal.signal(signal.SIGTERM, stop)
+with listen(os.environ) as listener:
+    serve(listener, lambda _: sys.argv[2].encode(), lambda: stopped)
+"""
+    with socket.socket(socket.AF_UNIX) as supervisor:
+        supervisor.bind(str(endpoint))
+        endpoint.chmod(0o600)
+        supervisor.listen()
+        initial = endpoint.stat()
+        for generation in ("first", "second"):
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(4)
+                client.connect(str(endpoint))
+                client.sendall(b"queued while the daemon is not running")
+                client.shutdown(socket.SHUT_WR)
+                proc = subprocess.Popen(  # noqa: TID251 - exercise daemon replacement with a live listener
+                    [sys.executable, "-c", worker, str(supervisor.fileno()), generation],
+                    env={**os.environ, **environ},
+                    pass_fds=(supervisor.fileno(),),
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert client.recv(4096) == generation.encode()
+                finally:
+                    proc.terminate()
+                    _, stderr = proc.communicate(timeout=5)
+                    assert (proc.returncode, stderr) == (0, b"")
+            assert os.path.samestat(endpoint.stat(), initial)
 
 
 @pytest.mark.usefixtures("socket_host")

@@ -26,6 +26,7 @@ _READ_SECONDS = 2.0
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _MAX_SERVE_WORKERS = 8
 _UMASK_LOCK = threading.Lock()
+_LISTEN_FD = 3  # SD_LISTEN_FDS_START
 
 
 @contextmanager
@@ -202,7 +203,30 @@ def _cleanup_stale_socket(fd: int, address: str) -> bool:
 
 
 @contextmanager
+def _activated_listener(environ: Mapping[str, str]) -> Generator[socket.socket]:
+    if environ.get("LISTEN_FDS") != "1":
+        raise ValueError("hookd requires exactly one systemd activation socket")
+    os.set_inheritable(_LISTEN_FD, False)
+    with socket.socket(fileno=_LISTEN_FD) as listener, _open_runtime(environ) as (path, fd):
+        _check_runtime_path(path, fd)
+        _socket_entry(fd)
+        if (
+            listener.family != socket.AF_UNIX
+            or listener.type != socket.SOCK_STREAM
+            or not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+            or listener.getsockname() != str(path / _SOCKET)
+        ):
+            raise PermissionError("hookd activation socket does not match the local policy endpoint")
+        listener.settimeout(0.25)
+        yield listener
+
+
+@contextmanager
 def listen(environ: Mapping[str, str]) -> Generator[socket.socket]:
+    if sys.platform == "linux" and environ.get("LISTEN_PID") == str(os.getpid()):
+        with _activated_listener(environ) as listener:
+            yield listener  # The supervisor owns the endpoint and keeps it across process restarts.
+        return
     with _open_runtime(environ, create=True) as (path, fd), socket.socket(socket.AF_UNIX) as listener:
         # Serialize stale recovery and binding across daemon processes, including
         # the interval in which the new endpoint is bound but not yet listening.

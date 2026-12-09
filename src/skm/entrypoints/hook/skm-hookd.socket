@@ -1,0 +1,11 @@
+[Unit]
+Description=SKM native client hook policy socket
+
+[Socket]
+ListenStream=%t/skm/hookd.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

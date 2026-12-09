@@ -202,8 +202,11 @@ _ALLOWED = {
         "precomposeunicode",
     },
     "extensions": {"objectformat", "worktreeconfig"},
+    "push": {"default"},
+    "remote": {"pushdefault"},
 }
-_ALLOWED_BRANCH_KEYS = frozenset({"remote", "merge", "vscode-merge-base"})
+_ALLOWED_BRANCH_KEYS = frozenset({"remote", "pushremote", "merge", "vscode-merge-base"})
+_ALLOWED_REMOTE_KEYS = frozenset({"url", "pushurl", "fetch", "tagopt"})
 
 
 def read_metadata(path: Path) -> bytes:
@@ -244,7 +247,7 @@ def _fast_validate_git_config(text: str) -> bool:
         keys = set(mapping)
         if section in _ALLOWED and keys <= _ALLOWED[section]:
             continue
-        if section.startswith('remote "') and section.endswith('"') and keys <= {"url", "fetch", "tagopt"}:
+        if section.startswith('remote "') and section.endswith('"') and keys <= _ALLOWED_REMOTE_KEYS:
             if "tagopt" in keys and mapping["tagopt"] not in {"--no-tags", "--tags"}:
                 return False
             continue
@@ -275,11 +278,7 @@ def validate_config(path: Path) -> None:
             keys = set(parser[section])
             if section in _ALLOWED and keys <= _ALLOWED[section]:
                 continue
-            if (
-                section.startswith('remote "')
-                and section.endswith('"')
-                and keys <= {"url", "fetch", "tagopt"}
-            ):
+            if section.startswith('remote "') and section.endswith('"') and keys <= _ALLOWED_REMOTE_KEYS:
                 if "tagopt" in keys and parser[section]["tagopt"] not in {"--no-tags", "--tags"}:
                     raise ValueError("untrusted remote tag option")
                 continue  # URLs are inert data; network calls have a separate host policy.

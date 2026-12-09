@@ -150,7 +150,7 @@ def test_commit_cannot_substitute_the_reviewed_index(hook_env: Any, command: str
         replace(env.ctx, client=client), request(env, surface="lifecycle.review_gate", command=command)
     )
     assert result["verdict"] == "deny"
-    assert result.get("reason_code") == "HOOK_BACKEND_UNAVAILABLE"
+    assert result.get("reason_code") == "GIT_COMMIT_INDEX_UNVERIFIED"
 
 
 def test_index_changed_while_reading_receipt_is_stale(hook_env: Any) -> None:

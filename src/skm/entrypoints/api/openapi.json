@@ -16750,6 +16750,10 @@
           "include_capabilities": {
             "type": "boolean"
           },
+          "include_git_read_network": {
+            "description": "Include the effective network limits for Git reads as git_read_network in the permissions object.",
+            "type": "boolean"
+          },
           "project_id": {
             "$ref": "#/components/schemas/kernel.defs.v1/$defs/uuid"
           },
@@ -66771,6 +66775,15 @@
             "name": "include_capabilities",
             "required": false,
             "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_git_read_network",
+            "required": false,
+            "schema": {
+              "description": "Include the effective network limits for Git reads as git_read_network in the permissions object.",
               "type": "boolean"
             }
           }

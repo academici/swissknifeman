@@ -94,6 +94,11 @@ class ScopeRoots:
     safe_dirs: tuple[str, ...]
     protected: tuple[str, ...]  # state_dir, blobs, backups, worktrees_root, materialized_root
     remote_hosts: frozenset[str]
+    git_read_target: tuple[str, int] | None = None  # verified endpoint of a single interactive Git read
+    shared_tmp: str | None = None  # interactive directory listing only
+    system_libraries: tuple[str, ...] = ()  # interactive metadata listing only
+    system_directory_entries: tuple[str, ...] = ()  # interactive ls -d of these exact paths
+    git_rm: bool = False  # a verified native checkout with literal git rm paths
 
 
 @lru_cache(maxsize=1024)

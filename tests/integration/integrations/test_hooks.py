@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +31,7 @@ from skm.modules.integrations.generated.queries import GetDesiredProjection
 from skm.modules.integrations.host.evaluate_hook import run
 from skm.modules.integrations.host.hook_state import HookState
 from skm.modules.settings.generated.commands import SetValue
+from skm.modules.workspace import public as workspace
 from skm.modules.workspace.public import ResolveCheckout
 from skm.platform.process.runner import ProcessResult
 from support.pg import clean_test_database, pg_session, test_database
@@ -446,6 +448,294 @@ def test_copy_event_cannot_claim_file_created_by_other_process(hook_env: Any) ->
     run(hook_env.ctx, post, live=True)
     deletion = request(hook_env, surface="security.safe_dirs", command="rm contested", target="codex")
     assert run(hook_env.ctx, deletion, live=True)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_native_interactive_push_and_git_rm(hook_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = hook_env.checkout_dir
+    git(root, "branch", "-M", "feature")
+    git(root, "remote", "add", "origin", "https://github.com/org/skm.git")
+    git(root, "config", "branch.feature.remote", "origin")
+    git(root, "config", "branch.feature.merge", "refs/heads/feature")
+    guards = {
+        surface: native_invocation(hook_env, "codex", surface=surface)
+        for surface in ("lifecycle.git_guardrails", "security.safe_dirs")
+    }
+
+    def check(command: str, expected: int, *surfaces: str) -> None:
+        for surface in surfaces or tuple(guards):
+            invocation = guards[surface]
+            invocation.payload["tool_input"]["command"] = command
+            result, _ = invocation.execute()
+            assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+            assert result.returncode == expected, (surface, command, result.stderr)
+
+    with (
+        runtime_environment(guards["security.safe_dirs"].environ) as environ,
+        memory_daemon(environ, hook_env.ctx, monkeypatch),
+    ):
+        for invocation in guards.values():
+            invocation.environ = environ
+        check("git push -u origin feature", 0)
+        check("git push -u origin HEAD", 0)
+        check("git push origin HEAD:refs/heads/topic", 0)
+        check(f"git push origin {git(root, 'rev-parse', 'HEAD')}:refs/heads/topic", 0)
+        check("git push", 0)
+        check("git push --force-with-lease origin feature", 2)
+        check("git push origin :feature", 2)
+        check("git push --mirror origin", 2)
+        check("git push --all origin", 2)
+        check("git push other feature", 2)
+        git(root, "remote", "set-url", "--push", "origin", "https://github.com/org/other.git")
+        check("git push origin feature", 2)
+        git(root, "remote", "set-url", "--push", "origin", "https://github.com/org/skm.git")
+        set_hook_setting(hook_env, "policy.ceiling.network_allowlist", ["github.com:22"], level="workspace")
+        check("git push origin feature", 2)
+        set_hook_setting(hook_env, "policy.ceiling.network_allowlist", ["github.com:443"], level="workspace")
+        check("git push origin feature", 0)
+        check("git rm -- src/app.py", 0)
+        check("git rm --cached src/app.py", 0)
+        check("git rm -r src", 0)
+        check("git rm -rf src", 0)
+        check("git rm -- ':(top)src/app.py'", 2, "security.safe_dirs")
+        check("git rm -- .git/config", 2, "security.safe_dirs")
+        check("git rm -- .env", 2, "security.safe_dirs")
+        check("git rm -- ../outside", 2, "security.safe_dirs")
+        set_hook_setting(hook_env, "policy.ceiling.external_effects", ["git_commit"], level="workspace")
+        check("git push origin feature", 2)
+        set_hook_setting(
+            hook_env, "policy.ceiling.external_effects", ["git_commit", "git_push"], level="workspace"
+        )
+        check("git push origin feature", 0)
+        set_hook_setting(
+            hook_env, "policy.restrictions", [{"operations": {"git_push": {"decision": "deny"}}}]
+        )
+        check("git push origin feature", 2)
+        set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+        check("git rm -- src/app.py", 2, "security.safe_dirs")
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_native_interactive_build_and_literal_paths(hook_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = hook_env.checkout_dir
+    (root / "src/other.py").touch()
+    (root / "src/foreign").symlink_to(root.parent / "elsewhere")
+    invocation = native_invocation(hook_env, "codex", surface="security.safe_dirs")
+    with (
+        runtime_environment(invocation.environ) as environ,
+        memory_daemon(environ, hook_env.ctx, monkeypatch),
+    ):
+        invocation.environ = environ
+        for command, expected in (
+            ("cat src/{app,other}.py", 0),
+            ("rg -l 'one|two' src/{app,other}.py | head -80", 0),
+            ("cat src/{app.py,foreign}", 2),
+            ("cat src/{app.py,../../outside}", 2),
+            ("cat src/{app.py,.env}", 2),
+            ("cat src/{app.py,$OTHER}", 2),
+            ("touch src/{app.py,other.py}", 2),
+            ("cat src/app.py > src/{app.py,other.py}", 2),
+            ("pwd && ls -ld /tmp/skm-not-shared && git status --short", 0),
+            (
+                "ls /usr/lib/x86_64-linux-gnu/libxml* && apt-cache policy libxml2-dev "
+                "&& cat src/app.py | head -130",
+                0,
+            ),
+            ("ls -ld /tmp/skm-not-shared/nested", 2),
+            ("rg -n 'one' src && ls -d /sys/fs/cgroup", 0),
+            ("ls /sys/fs/cgroup", 2),
+            ("cat /sys/fs/cgroup/cgroup.controllers", 2),
+            ("ls -R /usr/lib", 2),
+            ("cat /usr/lib/os-release", 2),
+            ("cat /tmp/skm-not-shared", 2),
+            ("ls -ld /tmp/skm-not-shared && cat /tmp/skm-not-shared", 2),
+            ("ls /usr/lib && touch /usr/lib/skm-not-shared", 2),
+            (
+                'export CARGO_TARGET_DIR="$PWD/target"\n'
+                'export LIBRARY_PATH="$PWD/vendor/lib"\n'
+                'export LD_LIBRARY_PATH="$LIBRARY_PATH:$PWD/extra/lib"\n'
+                'export PATH="$PWD/vendor/bin:$PATH"\n'
+                "cargo check --offline > build.log 2>&1",
+                0,
+            ),
+            ('export CARGO_TARGET_DIR="$PWD/../outside"', 2),
+            ('export LD_LIBRARY_PATH="$OTHER_PATH"', 2),
+            ('export CARGO_TARGET_DIR="$PWD/.git"', 2),
+            ('export PKG_CONFIG_PATH="$PWD/.env"', 2),
+            ('export CARGO_TARGET_DIR="$(pwd)/target"', 2),
+        ):
+            invocation.payload["tool_input"]["command"] = command
+            result, _ = invocation.execute()
+            assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+            assert result.returncode == expected, (command, result.stderr)
+
+        set_hook_setting(
+            hook_env,
+            "policy.restrictions",
+            [
+                {
+                    "fs": {
+                        "read": {"deny": [{"scope": "safe_dir", "pattern": "**"}]},
+                        "write": {"deny": [{"scope": "worktree", "pattern": "target"}]},
+                    }
+                }
+            ],
+        )
+        for command in ("ls /usr/lib", 'export CARGO_TARGET_DIR="$PWD/target"\ncargo check --offline'):
+            invocation.payload["tool_input"]["command"] = command
+            result, _ = invocation.execute()
+            assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+            assert result.returncode == 2, (command, result.stderr)
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_native_interactive_remote_and_temporary_files(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = hook_env.checkout_dir
+    git(root, "remote", "add", "origin", "https://github.com/org/skm.git")
+    invocation = native_invocation(hook_env, "codex", surface="security.safe_dirs")
+
+    def check(command: str, expected: int) -> None:
+        invocation.payload["tool_input"]["command"] = command
+        result, _ = invocation.execute()
+        assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+        assert result.returncode == expected, (command, result.stderr)
+
+    with (
+        runtime_environment(invocation.environ) as environ,
+        memory_daemon(environ, hook_env.ctx, monkeypatch),
+    ):
+        invocation.environ = environ
+        check("rg --files", 0)
+        check("git fetch origin main", 0)
+        check("git ls-remote --heads origin main", 0)
+        check(
+            "git rev-parse --short origin/main && git ls-remote --heads origin main topic "
+            "&& git branch --list topic",
+            0,
+        )
+        check("ls /tmp", 0)
+        check("ls -R /tmp", 2)
+        check("cat /tmp/unrelated", 2)
+        check("rg --files /tmp", 2)
+        check("mktemp /tmp/skm-XXXXXX", 2)
+        check("curl https://github.com/org/skm.git", 2)
+        check("cat .env", 2)
+        check("echo x > .git/config", 2)
+        check("git reset --hard", 2)
+        check("git push --force origin main", 2)
+        check("git fetch origin main:refs/heads/main", 2)
+        check("git fetch --recurse-submodules origin main", 2)
+        check("git fetch origin main && curl https://github.com/org/skm.git", 2)
+        check("git ls-remote origin && git ls-remote foreign", 2)
+        invocation.environ = {**environ, "GIT_CONFIG_COUNT": "1"}
+        check("git fetch origin main", 2)
+        invocation.environ = environ
+        git(root, "remote", "set-url", "origin", "https://github.com/org/other.git")
+        check("git fetch origin main", 2)
+        git(root, "remote", "set-url", "origin", "https://github.com/org/skm.git")
+        global_config = Path(environ["HOME"]) / ".gitconfig"
+        global_config.parent.mkdir(exist_ok=True)
+        global_config.write_text('[url "https://git.example.invalid/"]\n\tinsteadOf = https://github.com/\n')
+        check("git ls-remote origin", 2)
+        global_config.unlink()
+        set_hook_setting(hook_env, "policy.ceiling.network_allowlist", [], level="workspace")
+        check("git fetch origin main", 2)
+        set_hook_setting(hook_env, "policy.ceiling.network_allowlist", ["github.com:22"], level="workspace")
+        check("git ls-remote origin", 2)
+        set_hook_setting(hook_env, "policy.ceiling.network_allowlist", ["github.com:443"], level="workspace")
+        check("git ls-remote origin", 0)
+        set_hook_setting(hook_env, "policy.interactive.profile", "read-only")
+        check("git ls-remote origin", 2)
+        set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+        check("git ls-remote origin", 0)
+        set_hook_setting(hook_env, "policy.ceiling.network", "none", level="instance")
+        check("git ls-remote origin", 2)
+
+
+@pytest.mark.parametrize("env", ["memory"], indirect=True)
+def test_native_interactive_remote_and_scratch_are_project_scoped(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    def dispatch(command: object) -> Any:
+        return hook_env.client.dispatch(command, idempotency_key=hook_env.client.new_idempotency_key())
+
+    other_project = dispatch(
+        workspace.CreateProject(workspace_id=hook_env.ws_id, slug="other", title="Other")
+    )
+    other_url = "ssh://git@git.example.invalid:2222/org/other.git"
+    repository = dispatch(workspace.RegisterRepository(hook_env.ws_id, "Other", other_url, None))
+    dispatch(
+        workspace.AttachRepository(
+            project_id=other_project.project_id, repository_id=repository.repository_id, mount_name="main"
+        )
+    )
+    other_root = hook_env.checkout_dir.parent / "other"
+    other_root.mkdir()
+    git(other_root, "init")
+    git(other_root, "remote", "add", "upstream", other_url)
+    binding = dispatch(
+        workspace.BindCheckout(
+            repository.repository_id,
+            hook_env.ctx.host_id,
+            str(other_root),
+            str(other_root),
+            ("git.example.invalid/org/other",),
+            "a" * 40,
+            False,
+            hook_env.app.clock.now(),
+        )
+    )
+    marker = json.loads((hook_env.checkout_dir / ".skm/project.json").read_text())
+    marker.update(project_id=str(other_project.project_id), repository_id=str(repository.repository_id))
+    (other_root / ".skm").mkdir()
+    (other_root / ".skm/project.json").write_text(json.dumps(marker))
+    other = replace(
+        hook_env, checkout_dir=other_root, project_id=other_project.project_id, binding_id=binding.binding_id
+    )
+    git(hook_env.checkout_dir, "remote", "add", "origin", "https://github.com/org/skm.git")
+    git(hook_env.checkout_dir, "remote", "add", "foreign", other_url)
+    state = hook_env.ctx.gateways.get(HookState)
+    own_scratch = state.scratch(str(hook_env.project_id), create=True)
+    other_scratch = state.scratch(str(other.project_id), create=True)
+    assert own_scratch is not None
+    request.addfinalizer(lambda: shutil.rmtree(own_scratch))
+    assert other_scratch is not None
+    request.addfinalizer(lambda: shutil.rmtree(other_scratch))
+    assert Path(own_scratch).parent == Path("/tmp").resolve()  # noqa: S108 - inspect managed scratch
+    (Path(own_scratch) / "link").symlink_to(other_scratch, target_is_directory=True)
+
+    first = native_invocation(hook_env, "codex", surface="security.safe_dirs")
+    second = native_invocation(other, "codex", surface="security.safe_dirs")
+
+    def check(invocation: Any, command: str, expected: int) -> None:
+        invocation.payload["tool_input"]["command"] = command
+        result, _ = invocation.execute()
+        assert "HOOK_BACKEND_UNAVAILABLE" not in result.stderr
+        assert result.returncode == expected, (command, result.stderr)
+
+    with runtime_environment(first.environ) as environ, memory_daemon(environ, hook_env.ctx, monkeypatch):
+        first.environ = second.environ = environ
+        check(first, "git fetch origin main", 0)
+        check(second, "git fetch upstream main", 0)
+        check(first, "git ls-remote foreign", 2)
+        check(first, f"mktemp {own_scratch}/skm-XXXXXX", 0)
+        check(first, f"touch {own_scratch}/file", 0)
+        check(first, f"cat {own_scratch}/file", 0)
+        check(first, f"rm {own_scratch}/file", 0)
+        check(first, f"rm -rf {own_scratch}", 2)
+        check(first, f"touch {own_scratch}/.env", 2)
+        check(first, f"touch {own_scratch}/.git", 2)
+        check(second, f"touch {own_scratch}/file", 2)
+        check(first, f"cat {other_scratch}/file", 2)
+        check(first, f"cat {own_scratch}/link/file", 2)
+        Path(own_scratch).chmod(0o755)
+        check(first, f"touch {own_scratch}/file", 2)
+        Path(own_scratch).chmod(0o700)
+        set_hook_setting(hook_env, "policy.restrictions", [{"network": {"mode": "none"}}])
+        check(first, "git fetch origin main", 2)
+        check(second, "git fetch upstream main", 0)
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)

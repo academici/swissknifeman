@@ -10,6 +10,7 @@ backend (§5.3a).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -23,13 +24,40 @@ __all__ = [
     "NetworkLayer",
     "NetworkMode",
     "NetworkPolicy",
+    "client_option",
     "flatten_hosts",
     "host_matches",
     "intersect_patterns",
     "narrow_network",
+    "parse_url",
     "pattern_subsumes",
     "stricter_network_mode",
 ]
+
+
+_URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_SCP_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9-]+):(?!/)")
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21, "ssh": 22, "git": 9418, "ws": 80, "wss": 443}
+
+
+def parse_url(url: str) -> tuple[str, int | None] | None:
+    """Host and effective port of a URL (``scheme://[user@]host[:port]/…``) or an scp-like git address."""
+    match = _URL_RE.match(url)
+    if match is None:
+        scp = _SCP_RE.match(url)
+        return None if scp is None else (scp.group(1).lower(), 22)
+    scheme = url[: match.end() - 3].lower()
+    authority = url[match.end() :].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    authority = authority.rsplit("@", 1)[-1]
+    if authority.startswith("["):
+        host, _, rest = authority[1:].partition("]")
+        port_text = rest[1:] if rest.startswith(":") else ""
+    else:
+        host, _, port_text = authority.partition(":")
+    if not host:
+        return None
+    port = int(port_text) if port_text.isdigit() else _DEFAULT_PORTS.get(scheme)
+    return host.lower(), port
 
 
 class NetworkMode(StrEnum):
@@ -175,3 +203,20 @@ def pattern_subsumes(outer: str, inner: str) -> bool:
 def _normal(pattern: str) -> str:
     name, port = _split(pattern)
     return _format_host_port(name, port)
+
+
+def client_option(value: str, takes_value: frozenset[str], first: frozenset[str]) -> tuple[str, str | None]:
+    """``(option, attached value)`` of a client word that takes a value (``""``: a flag). A long name that
+    abbreviates a destination option of ``first`` (wget and httpie accept abbreviations) counts as that
+    option; an unknown option consumes nothing, so its value is judged as a destination."""
+    if value.startswith("--"):
+        name, sep, rest = value.partition("=")
+        if name not in takes_value and not name.startswith("--expand-"):
+            name = next((option for option in sorted(first) if len(name) > 2 and option.startswith(name)), "")
+            if not name:
+                return "", None
+        return name, rest if sep else None
+    for index, letter in enumerate(value[1:], start=2):
+        if "-" + letter in takes_value:
+            return "-" + letter, value[index:] or None
+    return "", None

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from functools import lru_cache
 from importlib import resources
 from typing import Protocol, cast
@@ -22,7 +23,7 @@ from skm.kernel.isolation import IsolationProfile
 from skm.kernel.json_types import JsonValue
 from skm.modules.policy.domain.commands import CommandMode, CommandsLayer
 from skm.modules.policy.domain.network import NetworkLayer, NetworkMode
-from skm.modules.policy.domain.operations import AccessCapability, OperationName, TaskAuthority
+from skm.modules.policy.domain.operations import AccessCapability, OperationName, OperationRule, TaskAuthority
 from skm.modules.policy.domain.paths import PathPolicy, PathRule, PathScope, unrestricted_policy
 from skm.modules.policy.domain.permission_set import PermissionLayer, PermissionSet, narrow_all
 from skm.modules.policy.domain.profiles import BUILTIN_PROFILE_IDS, PolicyProfile, parse_layer, parse_profile
@@ -194,6 +195,8 @@ def compose_effective(
     task_layer: PermissionLayer | None,
     allow_unconfined: bool,
     interactive: bool = False,
+    interactive_git_hosts: frozenset[str] = frozenset(),
+    interactive_git_push: bool = False,
 ) -> PermissionSet:
     default_key = "policy.interactive.profile" if interactive else "policy.default_profile"
     chosen = profile_id or config.get(default_key)
@@ -224,7 +227,74 @@ def compose_effective(
             allowed_isolation=base.allowed_isolation - {IsolationProfile.NONE.value},
             sources=base.sources,
         )
-    return narrow_all(base, (ceiling_layer(config), *restriction_layers(config), role_layer, task_layer))
+    ceiling = ceiling_layer(config)
+    if interactive and interactive_git_hosts:
+        base, ceiling = _interactive_git_network(config, profile, base, ceiling, interactive_git_hosts)
+        if interactive_git_push and profile is _builtin_profile(PROJECT_FULL_ACCESS):
+            base, ceiling = _interactive_push(config, base, ceiling)
+    return narrow_all(base, (ceiling, *restriction_layers(config), role_layer, task_layer))
+
+
+def _interactive_push(
+    config: ConfigReader, base: PermissionSet, ceiling: PermissionLayer
+) -> tuple[PermissionSet, PermissionLayer]:
+    from skm.platform.config.effective import EffectiveConfig
+
+    if not isinstance(config, EffectiveConfig):
+        return base, ceiling
+    push = {EffectKind.GIT_PUSH}
+    external = config.provenance("policy.ceiling.external_effects")
+    approvals = config.provenance("policy.approval.required_for")
+    if (
+        external.winner is not None
+        and external.winner.level.value == "default"
+        and external.locked_by is None
+    ):
+        ceiling = replace(ceiling, external_effects=(ceiling.external_effects or frozenset()) | push)
+    if approvals.locked_by is None and all(
+        entry.contribution.layer.level.value == "default"
+        for entry in approvals.trace
+        if entry.status in {"used", "winner"}
+    ):
+        ceiling = replace(
+            ceiling, effects_need_approval=(ceiling.effects_need_approval or frozenset()) - push
+        )
+    return (
+        replace(
+            base,
+            operations={**base.operations, OperationName.GIT_PUSH: OperationRule()},
+            effects_need_approval=base.effects_need_approval - push,
+        ),
+        ceiling,
+    )
+
+
+def _interactive_git_network(
+    config: ConfigReader,
+    profile: PolicyProfile,
+    base: PermissionSet,
+    ceiling: PermissionLayer,
+    hosts: frozenset[str],
+) -> tuple[PermissionSet, PermissionLayer]:
+    from skm.platform.config.effective import EffectiveConfig
+
+    if (
+        profile.id not in {"workspace-contained", PROJECT_FULL_ACCESS}
+        or profile is not _builtin_profile(profile.id)
+        or not isinstance(config, EffectiveConfig)
+        or ceiling.network is None
+    ):
+        return base, ceiling
+    key = "policy.ceiling.network_allowlist"
+    provenance = config.provenance(key)
+    if (
+        provenance.winner is not None
+        and provenance.winner.level.value == "default"
+        and provenance.locked_by is None
+    ):
+        ceiling = replace(ceiling, network=replace(ceiling.network, hosts=hosts))
+    network = replace(base.network, hosts=tuple(allowed | hosts for allowed in base.network.hosts))
+    return replace(base, network=network), ceiling
 
 
 def task_authority_from(

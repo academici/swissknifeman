@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -44,15 +45,22 @@ __all__ = ["SPEC", "GetHookPolicy", "HookPolicyView", "handle"]
 
 _RESERVED_DIRS = (".skm", ".swissknifeman")
 _RESERVED_PATHS = tuple(f"{directory}/**" for directory in _RESERVED_DIRS)
-_CHECKOUT_ACCESS = PathPolicy((PathRule(PathScope.WORKTREE, "**"),), ())
+_REGISTERED_HOST = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?"
+)
+_CHECKOUT_ACCESS = PathPolicy((PathRule(PathScope.WORKTREE, "**"), PathRule(PathScope.TMP, "**")), ())
 _HOOK_BOUNDARY = PermissionLayer(
     source="interactive-checkout",
-    fs_read=_CHECKOUT_ACCESS,
+    fs_read=PathPolicy((*_CHECKOUT_ACCESS.allow, PathRule(PathScope.SAFE_DIR, "**")), ()),
     fs_write=PathPolicy(
         _CHECKOUT_ACCESS.allow,
-        tuple(
-            PathRule(PathScope.WORKTREE, path)
-            for path in ("**/.git", "**/.git/**", *_RESERVED_DIRS, *_RESERVED_PATHS)
+        (
+            *(PathRule(PathScope.WORKTREE, path) for path in _RESERVED_DIRS + _RESERVED_PATHS),
+            *(
+                PathRule(scope, path)
+                for scope in (PathScope.WORKTREE, PathScope.TMP)
+                for path in ("**/.git", "**/.git/**")
+            ),
         ),
     ),
 )
@@ -90,16 +98,36 @@ def handle(query: GetHookPolicy, ctx: QueryContext, uow: UnitOfWork) -> HookPoli
     project = ProjectId(UUID(query["project_id"]))
     workspace.require_active_project(uow, project)
     settings = ctx.config.section(IntegrationsSettings)
-    perms = effective_permissions(
-        uow,
-        scope_chain=workspace.scope_chain(uow, ScopeId(project)),
-        config=ctx.config,
-        profile_id=None,
-        role_layer=read_only_layer() if settings.permission_profile.value == "observe" else None,
-        task_layer=_HOOK_BOUNDARY,
-        allow_unconfined=False,
-        interactive=True,
-    )
+    scope_chain = workspace.scope_chain(uow, ScopeId(project))
+    role_layer = read_only_layer() if settings.permission_profile.value == "observe" else None
+
+    def permissions(git_hosts: frozenset[str] = frozenset(), *, push: bool = False) -> dict[str, Any]:
+        return permission_set_to_view(
+            effective_permissions(
+                uow,
+                scope_chain=scope_chain,
+                config=ctx.config,
+                profile_id=None,
+                role_layer=role_layer,
+                task_layer=_HOOK_BOUNDARY,
+                allow_unconfined=False,
+                interactive=True,
+                interactive_git_hosts=git_hosts,
+                interactive_git_push=push,
+            )
+        )
+
+    effective = permissions()
+    if query.get("include_git_read_network"):
+        git_hosts = frozenset(
+            host
+            for mount in workspace.get_project(uow, project).mounts
+            if mount.canonical_remote is not None
+            and _REGISTERED_HOST.fullmatch(host := mount.canonical_remote.partition("/")[0])
+        )
+        if git_hosts:
+            effective["git_read_network"] = permissions(git_hosts)["network"]
+            effective["git_push_permissions"] = permissions(git_hosts, push=True)
     repo = uow.repo(ProjectionRepository)
     target = TargetId(query["target"])
     builtins, version = applied_preset_subscriptions(repo, project, target)
@@ -136,7 +164,7 @@ def handle(query: GetHookPolicy, ctx: QueryContext, uow: UnitOfWork) -> HookPoli
     return HookPolicyView.from_json(
         {
             "hook_modes": {key: value.value for key, value in settings.hooks.mode.items()},
-            "permissions": permission_set_to_view(perms),
+            "permissions": effective,
             **capabilities,
             "reserved_paths": list(_RESERVED_PATHS),
             "managed_file_paths": sorted(repo.managed_file_paths(project, target)),

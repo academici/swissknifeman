@@ -60,6 +60,7 @@ class HookPolicyContext:
     session_context: str = ""
     review_context: str = ""
     git_violation: bool = False
+    git_push_verified: bool = False
     git_reason: str = "GIT_GUARDRAILS"
     git_message: str = "Unsafe Git operation blocked by project policy."
     safe_verdict: str = "none"
@@ -68,6 +69,7 @@ class HookPolicyContext:
     managed_path: str | None = None
     changelog_required: bool = False
     commit_text: str | None = None
+    commit_index_unverified: bool = False
 
 
 def commit_message(command: str) -> str | None:
@@ -134,6 +136,8 @@ _SAFE_REASONS = {
     "HOOK_PATH_INVALID": "Unable to verify the edit path in the bound checkout.",
     "ENV_FILE_PROTECTED": "The .env file is protected. Use .env.example for templates.",
     "LARAVEL_DB_GUARD": "Destructive Laravel database resets are blocked.",
+    "requires_intent": "Project policy requires an approved SKM intent for this operation.",
+    "network_denied": "The destination is outside the network access allowed by project policy.",
 }
 
 
@@ -180,7 +184,7 @@ def failure_decision(
     )
 
 
-def evaluate_hook(  # noqa: PLR0911 - one rule per built-in surface
+def evaluate_hook(  # noqa: PLR0911, PLR0912 - one rule per built-in surface
     event: NormalizedHookEvent, surface: HookSurfaceId, mode: HookMode, ctx: HookPolicyContext
 ) -> HookDecision:
     def decision(
@@ -229,6 +233,11 @@ def evaluate_hook(  # noqa: PLR0911 - one rule per built-in surface
     ):
         if ctx.managed_path:
             return decision("MANAGED_FILE", "Edit the source, then run skm integrations apply.")
+    elif ctx.commit_index_unverified and surface in {HookSurfaceId.CHANGELOG_GATE, HookSurfaceId.REVIEW_GATE}:
+        return decision(
+            "GIT_COMMIT_INDEX_UNVERIFIED",
+            "Stage the changes first, then run git commit separately without index-changing options.",
+        )
     elif surface is HookSurfaceId.CHANGELOG_GATE and message is not None:
         changed = set(ctx.staged_paths)
         code = any(fnmatch.fnmatchcase(path, glob) for path in changed for glob in ctx.code_globs)

@@ -27,11 +27,13 @@ __all__ = [
     "PGREP_VALUE_OPTIONS",
     "PROJECTION_CARRIER_HEADS",
     "PUBLISH_RULES",
+    "RG_VALUE_OPTIONS",
     "SECRET_BASENAME_EXCEPTIONS",
     "SECRET_BASENAME_GLOBS",
     "SECRET_COMMANDS",
     "SECRET_HOME_GLOBS",
     "WRITE_HEADS",
+    "ls_metadata_flags",
 ]
 
 DELETE_HEADS: Final = frozenset({"rm", "rmdir", "unlink", "shred"})
@@ -41,6 +43,64 @@ WRITE_HEADS: Final = frozenset(
 )
 FILE_READ_HEADS: Final = frozenset(
     {"cat", "head", "tail", "ls", "stat", "file", "wc", "readlink", "realpath"}
+)
+
+
+def ls_metadata_flags(argv: tuple[str, ...]) -> frozenset[str] | None:
+    if not argv or argv[0] not in {"ls", "/bin/ls", "/usr/bin/ls"}:
+        return None
+    flags = frozenset(char for arg in argv[1:] if arg.startswith("-") and arg != "--" for char in arg[1:])
+    return flags if flags <= frozenset("aAdhl1") else None
+
+
+RG_VALUE_OPTIONS: Final = frozenset(
+    {
+        "-A",
+        "-B",
+        "-C",
+        "-E",
+        "-M",
+        "-e",
+        "-f",
+        "-g",
+        "-j",
+        "-m",
+        "-r",
+        "-t",
+        "-T",
+        "--after-context",
+        "--before-context",
+        "--color",
+        "--colors",
+        "--context",
+        "--context-separator",
+        "--dfa-size-limit",
+        "--encoding",
+        "--engine",
+        "--field-context-separator",
+        "--field-match-separator",
+        "--file",
+        "--glob",
+        "--iglob",
+        "--ignore-file",
+        "--max-columns",
+        "--max-count",
+        "--max-depth",
+        "--max-filesize",
+        "--path-separator",
+        "--pre",
+        "--pre-glob",
+        "--regex-size-limit",
+        "--regexp",
+        "--replace",
+        "--sort",
+        "--sortr",
+        "--threads",
+        "--type",
+        "--type-add",
+        "--type-clear",
+        "--type-not",
+    }
 )
 IN_PLACE_EDITORS: Final = frozenset({"sed", "perl", "yq"})
 

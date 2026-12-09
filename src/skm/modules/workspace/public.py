@@ -33,7 +33,12 @@ if TYPE_CHECKING:
     )
     from skm.modules.workspace.domain.checkout_marker import CheckoutMarker, marker_from_document
     from skm.modules.workspace.domain.mount import MountName
-    from skm.modules.workspace.domain.remote_url import NormalizedRemote, normalize_remote, redact_remote
+    from skm.modules.workspace.domain.remote_url import (
+        NormalizedRemote,
+        normalize_remote,
+        redact_remote,
+        remote_endpoint,
+    )
     from skm.modules.workspace.domain.slug import Slug
     from skm.modules.workspace.domain.worker import WorkerCapabilities
     from skm.modules.workspace.generated.commands import (
@@ -203,6 +208,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "MountName": ".domain.mount",
     "NormalizedRemote": ".domain.remote_url",
     "normalize_remote": ".domain.remote_url",
+    "remote_endpoint": ".domain.remote_url",
     "redact_remote": ".domain.remote_url",
     "Slug": ".domain.slug",
     "WorkerCapabilities": ".domain.worker",
@@ -304,6 +310,7 @@ __all__ = [
     "project_mounts",
     "project_repositories",
     "redact_remote",
+    "remote_endpoint",
     "require_active_project",
     "require_active_workspace",
     "require_repository",

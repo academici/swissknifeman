@@ -9,15 +9,18 @@ dropped and never turn a deny into an allow. The check is a preflight; it does n
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from .allowlist import segment_allowlisted
+from .build_env import build_environment
 from .calls import (
     FileDelete,
     FileRead,
+    FileWrite,
     McpCall,
     RunCommand,
     ToolCall,
@@ -283,7 +286,12 @@ def _run_command(
 ) -> bool:
     commands = perms.commands
     shell = scan(call.command)
-    parsed = parse(call.command)
+    cwd = facts.resolve(call.cwd, "/")
+    environment = build_environment(call.command, cwd) if protected_path is not None else None
+    parsed = parse(
+        call.command if environment is None else environment.command,
+        path_braces=protected_path is not None,
+    )
     words = parsed.commands if parsed.supported else None
     if words is None:
         decisions.ask("unsupported_syntax", parsed.error or "unsupported shell syntax")
@@ -300,13 +308,16 @@ def _run_command(
         decisions.deny("commands_disabled", "C1", "commands are disabled")
     carriers = words is None or any(is_carrier(command.head) for command in words)
     texts = (
-        *((shell.visible_text, call.command) if carriers else (shell.visible_text,)),
+        *(
+            (shell.visible_text, call.command)
+            if carriers or environment is not None
+            else (shell.visible_text,)
+        ),
         *_head_texts(words),
     )
     index = _patterns(commands.deny_patterns, texts)
     if index is not None:
         decisions.deny("command_denied", f"deny:{index}", f"matches deny pattern {index}")
-    cwd = facts.resolve(call.cwd, "/")
     if not rm_is_safe(
         call.command, cwd, write_roots(perms, roots), roots.protected, roots.home, resolve=facts.resolve
     ):
@@ -322,11 +333,27 @@ def _run_command(
     if protected_path is not None:
         for path in found.reads:
             _paths(decisions, perms.fs_read, path, roots)
+        for path, directory_only in found.listings:
+            _paths(decisions, perms.fs_read, path, _listing_roots(path, directory_only, roots))
         _check_checkout_paths(decisions, perms, found, roots, facts, authority, protected_path)
+        if environment is not None:
+            for path_call in (*map(FileRead, environment.reads), *map(FileWrite, environment.writes)):
+                _file_call(decisions, perms, path_call, roots, facts, authority, protected_path)
     listed = _command_asks(decisions, commands, shell, texts, words)
     if commands.mode is CommandMode.ALLOWLIST:
         return listed
     return _reference_allowlisted(reference, shell, texts, words)
+
+
+def _listing_roots(path: str, directory_only: bool, roots: ScopeRoots) -> ScopeRoots:
+    if classify_path(path, roots).scope in {PathScope.WORKTREE, PathScope.TMP}:
+        return roots
+    shared = roots.shared_tmp
+    if shared is not None and (path == shared or (directory_only and posixpath.dirname(path) == shared)):
+        return replace(roots, tmp=shared)
+    if directory_only and path in roots.system_directory_entries:
+        return replace(roots, safe_dirs=(*roots.safe_dirs, path))
+    return replace(roots, safe_dirs=(*roots.safe_dirs, *roots.system_libraries))
 
 
 def _check_checkout_paths(
@@ -345,8 +372,8 @@ def _check_checkout_paths(
             decisions.deny("path_protected", path, "path is reserved by the checkout hook")
             return
     for path in found.deletions:
-        if path in roots.worktrees.values():
-            decisions.deny("path_protected", path, "the bound checkout itself is protected")
+        if path in roots.worktrees.values() or path == roots.tmp:
+            decisions.deny("path_protected", path, "the checkout and scratch roots are protected")
             return
         # A directory deletion must also respect path restrictions and protected descendants.
         for entry in facts.deletion_entries(path):
@@ -359,6 +386,28 @@ def _check_checkout_paths(
             _operations(decisions, perms, child, authority)
             if decisions.denies:
                 return
+
+
+def _file_call(
+    decisions: _Decisions,
+    perms: PermissionSet,
+    call: ToolCall,
+    roots: ScopeRoots,
+    facts: PathFacts,
+    authority: TaskAuthority,
+    protected_path: Callable[[str], bool] | None,
+) -> None:
+    found = classify(call, roots=roots, facts=facts, authority=authority, words=None)
+    _protected(decisions, found.paths, roots)
+    policies = perms.fs_read if isinstance(call, FileRead) else perms.fs_write
+    for path in found.paths:
+        _paths(decisions, policies, path, roots)
+    if not isinstance(call, FileRead):
+        _empty_write_scope(decisions, found.writes, roots, authority)
+        _external_writes(decisions, found.writes, roots)
+    _operations(decisions, perms, found, authority)
+    if protected_path is not None:
+        _check_checkout_paths(decisions, perms, found, roots, facts, authority, protected_path)
 
 
 def check_tool_call(
@@ -389,17 +438,7 @@ def check_tool_call(
             decisions.deny("network_denied", "web.search", "network is disabled")
         _network(decisions, perms, classify(call, roots=roots, facts=facts, authority=authority, words=None))
     elif not isinstance(call, McpCall):
-        found = classify(call, roots=roots, facts=facts, authority=authority, words=None)
-        _protected(decisions, found.paths, roots)
-        policies = perms.fs_read if isinstance(call, FileRead) else perms.fs_write
-        for path in found.paths:
-            _paths(decisions, policies, path, roots)
-        if not isinstance(call, FileRead):
-            _empty_write_scope(decisions, found.writes, roots, authority)
-            _external_writes(decisions, found.writes, roots)
-        _operations(decisions, perms, found, authority)
-        if protected_path is not None:
-            _check_checkout_paths(decisions, perms, found, roots, facts, authority, protected_path)
+        _file_call(decisions, perms, call, roots, facts, authority, protected_path)
     decision = decisions.result(allowlisted=allowlisted)
     if isinstance(decision, Ask) and mode is EnforcementMode.AGENT_UNATTENDED:
         return Deny("approval_unavailable_unattended", decision.rule, decision.reason)

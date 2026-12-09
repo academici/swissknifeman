@@ -4,8 +4,8 @@
   "mode": "strict",
   "verdict": "deny",
   "reason_code": "GIT_FORCE_PUSH",
-  "user_message": "skm git_guardrails: force push without --force-with-lease is blocked; use git push --force-with-lease",
-  "agent_message": "skm git_guardrails: force push without --force-with-lease is blocked; use git push --force-with-lease",
+  "user_message": "Project policy blocks force pushes and remote branch deletion.",
+  "agent_message": "Project policy blocks force pushes and remote branch deletion.",
   "additional_context": null,
   "client_output": {
     "exit_code": 0,
@@ -13,9 +13,9 @@
       "hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": "skm git_guardrails: force push without --force-with-lease is blocked; use git push --force-with-lease"
+        "permissionDecisionReason": "Project policy blocks force pushes and remote branch deletion."
       },
-      "systemMessage": "skm git_guardrails: force push without --force-with-lease is blocked; use git push --force-with-lease"
+      "systemMessage": "Project policy blocks force pushes and remote branch deletion."
     },
     "stderr": ""
   }

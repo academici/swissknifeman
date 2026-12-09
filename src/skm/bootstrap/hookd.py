@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from importlib import import_module
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, TextIO, cast
 
 from skm.adapters.integrations.hookd import capability_proven, exchange, listen, remember_capability, serve
@@ -150,13 +150,11 @@ def protected_result(args: argparse.Namespace, stdin: TextIO, environ: Mapping[s
                 capable = False
             if not capable:
                 return _refusal("HOOK_BLOCKING_UNAVAILABLE (Claude Code >= 2.1.295 required)")
-        header = json.dumps(
-            [args.target, args.surface, args.project, args.event_name, getattr(args, "hook_class", None)]
-        ).encode("utf-8")
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError("hookd deadline exceeded")
-        reply = exchange(environ, header + b"\n" + raw, timeout=remaining)
+        call = [args.target, args.surface, args.project, args.event_name, getattr(args, "hook_class", None)]
+        if args.surface in {"security.safe_dirs", "lifecycle.git_guardrails"}:
+            call.append(_git_environment(environ))
+        header = json.dumps(call).encode("utf-8")
+        reply = _exchange_when_ready(environ, header + b"\n" + raw, deadline)
         decision = _decision(reply, args.surface)
         if decision.reason_code == _BACKEND_UNAVAILABLE:
             detail = (decision.user_message or "").removeprefix(f"skm hook: {_BACKEND_UNAVAILABLE}").strip()
@@ -166,6 +164,40 @@ def protected_result(args: argparse.Namespace, stdin: TextIO, environ: Mapping[s
         return _deny(args, _BACKEND_UNAVAILABLE, "skm-hookd response deadline exceeded")
     except Exception as exc:  # noqa: BLE001 - expose only the failure class
         return _deny(args, _BACKEND_UNAVAILABLE, f"skm-hookd request failed: {type(exc).__name__}")
+
+
+def _exchange_when_ready(environ: Mapping[str, str], request: bytes, deadline: float) -> bytes:
+    """Wait briefly for a replacement socket during daemon restart."""
+    connect_until = min(deadline, monotonic() + 1.5)
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("hookd deadline exceeded")
+        try:
+            return exchange(environ, request, timeout=remaining)
+        except (FileNotFoundError, ConnectionRefusedError):
+            wait = connect_until - monotonic()
+            if wait <= 0:
+                raise
+            sleep(min(wait, 0.05))
+
+
+_SAFE_GIT_ENV = frozenset({"GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"})
+
+
+def _git_environment(environ: Mapping[str, str]) -> tuple[str, str, str] | None:
+    if any(
+        (key.startswith("GIT_") and key not in _SAFE_GIT_ENV)
+        or key.lower() in {"http_proxy", "https_proxy", "all_proxy"}
+        for key in environ
+    ):
+        return None
+    git = shutil.which("git", path=environ.get("PATH", os.defpath))
+    home = environ.get("HOME") or str(Path.home())
+    xdg = environ.get("XDG_CONFIG_HOME") or str(Path(home) / ".config")
+    if git is None or not all(Path(path).is_absolute() for path in (git, home, xdg)):
+        return None
+    return str(Path(git).resolve()), home, xdg
 
 
 def _reply(
@@ -179,15 +211,23 @@ def _reply(
         if not separator or len(header) > 4095:
             raise ValueError("invalid hookd request header")
         call = json.loads(header)
-        if not isinstance(call, list) or len(cast("list[Any]", call)) != 5:
+        if not isinstance(call, list) or len(cast("list[Any]", call)) not in {5, 6}:
             raise ValueError("invalid hookd request header")
-        target, surface, project, event_name, hook_class = cast("list[Any]", call)
+        target, surface, project, event_name, hook_class, *client_git = cast("list[Any]", call)
         if any(not isinstance(value, str) for value in (target, surface, project, event_name)):
             raise ValueError("invalid hookd request fields")
         if hook_class not in {None, "enforcement", "workflow", "observation"}:
             raise ValueError("invalid hookd class")
+        daemon_git = _git_environment(environ) if client_git else None
         args = argparse.Namespace(
-            target=target, surface=surface, project=project, event_name=event_name, hook_class=hook_class
+            target=target,
+            surface=surface,
+            project=project,
+            event_name=event_name,
+            hook_class=hook_class,
+            git_environment=daemon_git
+            if daemon_git is not None and client_git == [list(daemon_git)]
+            else None,
         )
         if not is_enforcement(args) or event_name not in _BLOCKING_EVENTS.get(target, ()):
             raise ValueError("hookd only serves blocking hooks")

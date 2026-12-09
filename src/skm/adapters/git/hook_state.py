@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import stat
@@ -237,7 +238,39 @@ class LocalHookState:
             path = self.home + path[1:]
         return str((Path(cwd) / path).resolve())
 
-    def facts(self, root: str) -> Any:
+    def scratch(self, project: str, *, create: bool = False) -> str | None:
+        identity = hashlib.sha256(os.fsencode(self.folder.resolve())).hexdigest()[:32]
+        uid = os.geteuid()
+        # Native workspace sandboxes commonly allow /tmp while making user state read-only.
+        tmp = Path("/tmp").resolve()  # noqa: S108 - the child must be an owned private directory
+        folder = tmp / f"skm-{uid}-{identity}-{UUID(project)}"
+        try:
+            if create:
+                folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+        except OSError:
+            return None
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            return None
+        return str(folder)
+
+    def git_read_url(
+        self,
+        root: str,
+        remote: str | None,
+        git_environment: tuple[str, str, str],
+        *,
+        fetch: bool,
+        no_recurse: bool,
+        push_refs: tuple[str, ...] | None = None,
+    ) -> str | None:
+        from .hook_git_read import git_read_url
+
+        return git_read_url(
+            root, remote, git_environment, fetch=fetch, no_recurse=no_recurse, push_refs=push_refs
+        )
+
+    def facts(self, root: str, *, tmp: str | None = None) -> Any:
         from glob import iglob
         from itertools import islice
 
@@ -298,7 +331,8 @@ class LocalHookState:
                     if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
                         raise error
 
-                device = os.stat(root).st_dev
+                base = tmp if tmp is not None and Path(path).is_relative_to(tmp) else root
+                device = os.stat(base).st_dev
                 for directory, dirs, files, fd in os.fwalk(path, onerror=missing, follow_symlinks=False):
                     if os.fstat(fd).st_dev != device:
                         raise ValueError("deletion crosses a filesystem boundary")
@@ -424,6 +458,8 @@ class LocalHookState:
                 location = self.resolve(word[2:], location)
             else:
                 raise ValueError("Git global option changes checkout identity")
+        if not Path(self.resolve(location, cwd)).is_relative_to(self.resolve(root, cwd)):
+            raise ValueError("commit targets another checkout")
         toplevel = _checkout_git(root).run(location, ("rev-parse", "--show-toplevel")).stdout.rstrip("\r\n")
         if toplevel != self.resolve(root, cwd):
             raise ValueError("commit targets another checkout")

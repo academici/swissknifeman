@@ -473,6 +473,7 @@ only its assigned responsibility after its declared prerequisites.
 | `src/skm/modules/integrations/application/queries/get_hook_policy.py` | Project-authorized policy snapshot and generation | P10.05.a |
 | `src/skm/modules/integrations/host/hook_state.py` | HookState host gateway for cache, checkout facts and audit IO | P10.05.a |
 | `src/skm/adapters/git/hook_state.py` | LocalHookState; private TTL cache, staged output digest, idempotent audit spool | P10.05.a |
+| `src/skm/adapters/git/hook_git_read.py` | git_read_url; bounded inspection of native Git destinations | P10.05.a |
 | `src/skm/adapters/git/identity_proof.py` | IdentityProofCache; few-second memory of a plain checkout's identity proof, keyed by file stamps | P10.05.a |
 | `src/skm/entrypoints/cli/commands/hook.py` | Native hook command forwarded to the shared bootstrap profile | P10.05.a |
 

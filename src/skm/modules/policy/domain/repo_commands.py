@@ -10,8 +10,43 @@ from __future__ import annotations
 import re
 
 from . import command_classes as cc
+from .shell_words import parse
 
-__all__ = ["forge_write", "gh_api_read", "git_config_writes", "git_dir_change", "remote_operand"]
+__all__ = [
+    "forge_write",
+    "gh_api_read",
+    "git_config_writes",
+    "git_dir_change",
+    "literal_git_rm",
+    "remote_operand",
+]
+
+
+def literal_git_rm(command: str) -> bool:
+    parsed = parse(command)
+    if len(parsed.commands) != 1:
+        return False
+    (simple,) = parsed.commands
+    if simple.argv[:2] != ("git", "rm") or simple.depth or simple.wrappers or simple.assignments:
+        return False
+    if simple.read_targets or simple.redirect_targets or simple.connector not in {"", ";", "\n"}:
+        return False
+    has_path = False
+    literal = False
+    for word in simple.words[2:]:
+        value = word.value
+        if word.opaque or not value or value.startswith(":") or any(char in value for char in "*?["):
+            return False
+        if not literal and value.startswith("-"):
+            if value not in {"--", "--cached", "--dry-run", "--quiet", "--force"} and (
+                value.startswith("--") or not set(value[1:]) <= {"r", "f", "n", "q"}
+            ):
+                return False
+            literal = value == "--"
+        else:
+            has_path = True
+    return has_path
+
 
 _RSYNC_HOST_RE = re.compile(r"(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*")
 

@@ -69,7 +69,14 @@ def _observe_session_end(
 
 
 def _policy(
-    ctx: HostContext, state: HookState, project: str, target: str, timeout: int, *, live: bool
+    ctx: HostContext,
+    state: HookState,
+    project: str,
+    target: str,
+    timeout: int,
+    *,
+    live: bool,
+    include_git_read_network: bool = False,
 ) -> dict[str, Any]:
     getter = getattr(ctx.config, "get", None)
     configured_ttl = getter("integrations.hook.cache_ttl_seconds") if callable(getter) else None
@@ -81,7 +88,12 @@ def _policy(
 
     query = state.query(
         "integrations.get_hook_policy",
-        {"project_id": project, "target": target, "include_capabilities": True},
+        {
+            "project_id": project,
+            "target": target,
+            "include_capabilities": True,
+            **({"include_git_read_network": True} if include_git_read_network else {}),
+        },
     )
     result = state.call(lambda: ctx.client.ask(query), timeout)
     policy = dict(hook_policy_view_from_json(result))
@@ -112,7 +124,7 @@ def _resolve_bound_checkout(
     event: NormalizedHookEvent,
     project: str,
     timeout: int,
-) -> tuple[str, str, str, str, str]:
+) -> tuple[str, str, str, str, str, str | None]:
     offline_snapshot = getattr(ctx.client, "cached_snapshot", None)
     if isinstance(offline_snapshot, dict):
         snapshot = cast("dict[str, Any]", offline_snapshot)
@@ -130,7 +142,7 @@ def _resolve_bound_checkout(
             str(loc["repository_id"]),
             mount,
         )
-        return root, mount, str(loc["repository_id"]), str(proj["slug"]), str(loc["binding_id"])
+        return root, mount, str(loc["repository_id"]), str(proj["slug"]), str(loc["binding_id"]), None
 
     from skm.modules.workspace.public import GetProject
 
@@ -143,6 +155,7 @@ def _resolve_bound_checkout(
     # Select the mount whose verified checkout contains cwd; no payload mount is authoritative.
     selected: Any = None
     mount = "main"
+    canonical_remote: str | None = None
     refusal: Exception | None = None
     for item in view.mounts:
         try:
@@ -159,6 +172,7 @@ def _resolve_bound_checkout(
                 item.mount_name,
             )
             selected, mount = location, item.mount_name
+            canonical_remote = item.canonical_remote
             break
         except (ValueError, NotFound) as exc:
             refusal = refusal or (exc if _detail(exc) else None)
@@ -189,6 +203,7 @@ def _resolve_bound_checkout(
         str(selected.repository_id),
         str(view.slug),
         str(selected.binding_id),
+        canonical_remote,
     )
 
 
@@ -202,7 +217,7 @@ def _context(
     policy: dict[str, Any],
     timeout: int,
 ) -> HookPolicyContext:
-    root, mount, repository_id, slug, _ = _resolve_bound_checkout(ctx, state, event, project, timeout)
+    root, mount, repository_id, slug, _, _ = _resolve_bound_checkout(ctx, state, event, project, timeout)
     changelog = policy["changelog"]
     context = HookPolicyContext(
         root=root,
@@ -219,23 +234,11 @@ def _context(
         HookEventKind.SUBAGENT_STOP,
     }:
         session, review = _workflow_context(ctx, state, project, event.target.value, timeout)
+        if surface is HookSurfaceId.SESSION_CONTEXT and (scratch := state.scratch(project, create=True)):
+            session += f"\nSKM project scratch directory: {scratch}"
         context = replace(
             context, session_context=context.session_context + "\n" + session, review_context=review
         )
-    if surface is HookSurfaceId.GIT_GUARDRAILS:
-        from skm.modules.policy.public import git_guard_check
-
-        violation = git_guard_check(command)
-        context = replace(context, git_violation=violation is not None)
-        if violation is not None and violation.id == "push-force":
-            context = replace(
-                context,
-                git_reason="GIT_FORCE_PUSH",
-                git_message=(
-                    "skm git_guardrails: force push without --force-with-lease is blocked; "
-                    "use git push --force-with-lease"
-                ),
-            )
     if surface in {HookSurfaceId.PLAN_GUARD, HookSurfaceId.PACK_GUARD}:
         from skm.modules.policy.public import managed_hit
 
@@ -258,7 +261,10 @@ def _context(
         return context
     if surface not in {HookSurfaceId.REVIEW_GATE, HookSurfaceId.CHANGELOG_GATE}:
         return context
-    state.verify_commit(command, event.cwd, root)
+    try:
+        state.verify_commit(command, event.cwd, root)
+    except ValueError:
+        return replace(context, commit_index_unverified=True)
     if surface is HookSurfaceId.CHANGELOG_GATE:
         from skm.modules.policy.public import GuardMode, changelog_gate_verdict
 
@@ -273,6 +279,61 @@ def _context(
     return context
 
 
+def _git_guardrails(
+    ctx: HostContext,
+    state: HookState,
+    event: NormalizedHookEvent,
+    project: str,
+    mode: HookMode,
+    policy: dict[str, Any],
+    timeout: int,
+    git_environment: tuple[str, str, str] | None,
+) -> HookDecision:
+    from skm.modules.policy.public import git_guard_check
+
+    root, mount, _, _, _, remote = _resolve_bound_checkout(ctx, state, event, project, timeout)
+    context = HookPolicyContext(root=root)
+    violation = git_guard_check(event.command or "")
+    if violation is not None:
+        context = replace(context, git_violation=True)
+        if violation.id == "git-push":
+            from .safe_dirs import evaluate_safe_dirs
+
+            proof = evaluate_safe_dirs(
+                state,
+                event,
+                root,
+                mount,
+                policy,
+                context,
+                project=project,
+                canonical_remote=remote,
+                git_environment=git_environment,
+            )
+            context = replace(
+                context,
+                git_violation=not proof.git_push_verified,
+                git_message="Project policy requires a verified branch destination for Git push.",
+            )
+        elif violation.id == "push-force":
+            context = replace(
+                context,
+                git_reason="GIT_FORCE_PUSH",
+                git_message="Project policy blocks force pushes and remote branch deletion.",
+            )
+    return evaluate_hook(event, HookSurfaceId.GIT_GUARDRAILS, mode, context)
+
+
+def _needs_git_transport(
+    surface: HookSurfaceId, event: NormalizedHookEvent, git_environment: tuple[str, str, str] | None
+) -> bool:
+    if git_environment is None or surface not in {HookSurfaceId.SAFE_DIRS, HookSurfaceId.GIT_GUARDRAILS}:
+        return False
+    from .safe_dirs import registered_git_transfer
+
+    return registered_git_transfer(event.command or "") is not None
+
+
 def _safe_dirs_decision(
     ctx: HostContext,
     state: HookState,
@@ -281,8 +342,10 @@ def _safe_dirs_decision(
     mode: HookMode,
     policy: dict[str, Any],
     timeout: int,
+    *,
+    git_environment: tuple[str, str, str] | None,
 ) -> tuple[HookDecision, HookMode]:
-    root, mount, _, _, binding = _resolve_bound_checkout(ctx, state, event, project, timeout)
+    root, mount, _, _, binding, remote = _resolve_bound_checkout(ctx, state, event, project, timeout)
     if mode is not HookMode.STRICT:
         from .host_subscriptions import bound_preset
 
@@ -292,7 +355,17 @@ def _safe_dirs_decision(
     if mode is not HookMode.OFF:
         from .safe_dirs import evaluate_safe_dirs
 
-        context = evaluate_safe_dirs(state, event, root, mount, policy, context)
+        context = evaluate_safe_dirs(
+            state,
+            event,
+            root,
+            mount,
+            policy,
+            context,
+            project=project,
+            canonical_remote=remote,
+            git_environment=git_environment,
+        )
     return evaluate_hook(event, HookSurfaceId.SAFE_DIRS, mode, context), mode
 
 
@@ -311,7 +384,7 @@ def _subscriptions(
     from .host_subscriptions import SubscriptionState, run_host_subscriptions, scope_preset_subscriptions
 
     cls = HookClass(request.get("class") or "enforcement")
-    root, _, _, _, binding = _resolve_bound_checkout(ctx, state, event, project, timeout)
+    root, _, _, _, binding, _ = _resolve_bound_checkout(ctx, state, event, project, timeout)
     policy = scope_preset_subscriptions(
         ctx, event.target, project, binding, policy, state=state, timeout=timeout
     )
@@ -337,8 +410,13 @@ def _failure(
     return decision
 
 
-def run(  # noqa: PLR0912 - normalize, then evaluate or fail closed
-    ctx: HostContext, request: dict[str, Any], *, payload_size: int | None = None, live: bool = False
+def run(
+    ctx: HostContext,
+    request: dict[str, Any],
+    *,
+    payload_size: int | None = None,
+    live: bool = False,
+    git_environment: tuple[str, str, str] | None = None,
 ) -> EvaluateHookResult:
     target = TargetId(request["target"])
     surface = HookSurfaceId(request["surface"])
@@ -387,14 +465,26 @@ def run(  # noqa: PLR0912 - normalize, then evaluate or fail closed
             getter = getattr(ctx.config, "get", None)
             if callable(getter):
                 timeout = int(cast("Any", getter("integrations.hook.timeout_ms")) or timeout)
-            policy = _policy(ctx, state, project, target.value, timeout, live=live)
+            policy = _policy(
+                ctx,
+                state,
+                project,
+                target.value,
+                timeout,
+                live=live,
+                include_git_read_network=_needs_git_transport(surface, event, git_environment),
+            )
             modes = policy["hook_modes"]
             key = surface.value.rpartition(".")[2]
             mode = HookMode(modes.get(surface.value, modes.get(key, "strict")))
             if surface is HookSurfaceId.SUBSCRIPTIONS:
                 decision = _subscriptions(ctx, state, event, project, policy, request, timeout, started)
             elif surface is HookSurfaceId.SAFE_DIRS:
-                decision, mode = _safe_dirs_decision(ctx, state, event, project, mode, policy, timeout)
+                decision, mode = _safe_dirs_decision(
+                    ctx, state, event, project, mode, policy, timeout, git_environment=git_environment
+                )
+            elif surface is HookSurfaceId.GIT_GUARDRAILS:
+                decision = _git_guardrails(ctx, state, event, project, mode, policy, timeout, git_environment)
             else:
                 context = _context(ctx, state, event, project, surface, mode, policy, timeout)
                 decision = evaluate_hook(event, surface, mode, context)
@@ -411,10 +501,31 @@ def run(  # noqa: PLR0912 - normalize, then evaluate or fail closed
                 _observe_session_end(ctx, event, project, bound_root, cast("dict[str, Any]", payload))
             backend_ok = True
         except Exception as exc:  # noqa: BLE001 - fail closed on backend, config, checkout or IO errors
+            warning = getattr(ctx.log, "warning", None)
+            if callable(warning):
+                warning(
+                    "integrations.hook_evaluation_failed",
+                    operation=surface.value,
+                    code=getattr(exc, "code", ErrorCode.BACKEND_UNAVAILABLE),
+                    **{"error.type": type(exc).__name__},
+                )
             commit = event.kind is HookEventKind.PRE_SHELL and commit_message(event.command or "") is not None
             decision = _failure(
                 request, surface, mode, "HOOK_BACKEND_UNAVAILABLE", commit=commit, detail=_detail(exc)
             )
+    _record_hook_result(ctx, state, project, surface, decision, backend_ok=backend_ok)
+    return _result(adapter, event, mode, decision)
+
+
+def _record_hook_result(
+    ctx: HostContext,
+    state: HookState | None,
+    project: str,
+    surface: HookSurfaceId,
+    decision: HookDecision,
+    *,
+    backend_ok: bool,
+) -> None:
     if decision.reason_code and decision.verdict is HookVerdict.NONE:
         warning = getattr(ctx.log, "warning", None)
         if callable(warning):
@@ -433,7 +544,6 @@ def run(  # noqa: PLR0912 - normalize, then evaluate or fail closed
     ):
         with suppress(Exception):
             state.call(lambda: state.flush(ctx.client), 50)
-    return _result(adapter, event, mode, decision)
 
 
 def _result(

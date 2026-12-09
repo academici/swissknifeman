@@ -241,7 +241,7 @@ def test_codex_primary_hook_selects_verified_linked_worktree(tmp_path: Path, dat
         )
         denied, _ = force.execute()
         assert denied.returncode == 2
-        assert "skm git_guardrails: force push" in denied.stderr
+        assert "Project policy blocks force pushes" in denied.stderr
         primary_session = Invocation(
             session, native_payload("codex", "SessionStart", native.checkout), environment, native.checkout
         )

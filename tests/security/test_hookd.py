@@ -476,6 +476,24 @@ def test_transport_deadline_produces_native_deny(
     assert "response deadline exceeded" in stdout
 
 
+def test_missing_socket_during_restart_is_retried(
+    environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = 0
+
+    def exchange(_environ: object, _request: bytes, *, timeout: float) -> bytes:
+        nonlocal attempts
+        assert timeout > 0
+        attempts += 1
+        if attempts == 1:
+            raise FileNotFoundError
+        return _decision()
+
+    monkeypatch.setattr(bootstrap, "exchange", exchange)
+    assert _invoke(environ, "codex", "PreToolUse") == (0, "", "")
+    assert attempts == 2
+
+
 @pytest.mark.usefixtures("socket_host")
 def test_daemon_entrypoint_serves_and_unlinks_socket_on_sigterm(environ: dict[str, str]) -> None:
     endpoint = hookd_runtime.runtime_dir(environ) / "hookd.sock"

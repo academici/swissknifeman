@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         permission_set_from_document as permission_set_from_document,
     )
     from .domain.render import IsolationGrants, Violation
+    from .domain.repo_commands import literal_git_rm
     from .domain.rm_guard import rm_is_safe, rm_targets
     from .domain.rule_ladder import GuardMode, LadderVerdict
     from .domain.tool_call import Allow, Ask, Deny, EnforcementMode, ToolDecision
@@ -138,6 +139,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     **dict.fromkeys(("GIT_NETWORK_SUBCOMMANDS", "PROJECTION_CARRIER_HEADS"), ".domain.command_classes"),
     **dict.fromkeys(("CommandMode", "CommandPolicy", "CommandRule"), ".domain.commands"),
     "GitViolation": ".domain.git_guard",
+    "literal_git_rm": ".domain.repo_commands",
     **dict.fromkeys(("FORGE_API_HOSTS", "NetworkMode", "NetworkPolicy"), ".domain.network"),
     **dict.fromkeys(
         (
@@ -377,7 +379,7 @@ def permissions_digest(perms: PermissionSet) -> str:
     return digest(canonical_document(perms))
 
 
-def effective_permissions(
+def effective_permissions(  # noqa: PLR0913 - explicit independent composition layers
     uow: UnitOfWork,
     *,
     scope_chain: tuple[ScopeRef, ...],
@@ -387,6 +389,8 @@ def effective_permissions(
     task_layer: PermissionLayer | None,
     allow_unconfined: bool,
     interactive: bool = False,
+    interactive_git_hosts: frozenset[str] = frozenset(),
+    interactive_git_push: bool = False,
 ) -> PermissionSet:
     """Composition of §5.1 on the caller's live configuration; reads no repository."""
     from .application.composition import compose_effective
@@ -399,6 +403,8 @@ def effective_permissions(
         task_layer=task_layer,
         allow_unconfined=allow_unconfined,
         interactive=interactive,
+        interactive_git_hosts=interactive_git_hosts,
+        interactive_git_push=interactive_git_push,
     )
 
 
@@ -546,8 +552,8 @@ __all__ = [
     "StartIntentExecutionResult", "StaticPathFacts", "TaskAuthority", "ToolCall", "ToolDecision",
     "ToolDecisionView", "ToolIntent", "Violation", "WebAccess", "changelog_gate_verdict",
     "check_tool_call", "effective_permissions", "forbidden_paths_layer", "git_guard_check",
-    "intent_scope_id", "is_subset",
-    "isolation_grants", "managed_guard_verdict", "managed_hit", "narrow", "permission_set_from_view",
+    "intent_scope_id", "is_subset", "isolation_grants", "literal_git_rm",
+    "managed_guard_verdict", "managed_hit", "narrow", "permission_set_from_view",
     "permission_set_to_view", "permissions_digest", "propose_intent", "read_only_layer", "record_outcome",
     "representable_paths", "require_approved", "rm_is_safe", "rm_targets", "task_authority",
     "task_authority_from_view", "tool_allowed",

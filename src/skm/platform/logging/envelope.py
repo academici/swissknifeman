@@ -96,6 +96,7 @@ _EVENT_FIELDS: Final = {
     "worker.stage.failed": {"duration_ms", "code", "error.type"},
     "worker.heartbeat.observed": {"observed_at", "operation", "host_id", "worker_id"},
     "policy.denied": {"code", "error.type"},
+    "integrations.hook_evaluation_failed": {"operation", "code", "error.type"},
     "stage.completed": {"stage", "passed", "duration_ms", "digest", "code"},
     "config.resolved": {"generation", "digest", "keys_count"},
     "adapters.postgres.sql": {"statement", "rows", "duration_ms"},
@@ -133,6 +134,9 @@ _ENUMS: Final = {
             "RuntimeError",
             "OSError",
             "TimeoutError",
+            "FileNotFoundError",
+            "ConnectionError",
+            "ConnectionRefusedError",
             "KeyError",
             "AssertionError",
         )

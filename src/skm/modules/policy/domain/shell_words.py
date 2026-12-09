@@ -31,6 +31,10 @@ __all__ = [
 ]
 
 MAX_DEPTH = 6
+_BRACE_PATH = re.compile(
+    r"([A-Za-z0-9_./-]*)\{([A-Za-z0-9_./-]+(?:,[A-Za-z0-9_./-]+){1,15})\}([A-Za-z0-9_./-]*)"
+    r"(?=$|[ \t\n;&|()<>])"
+)
 SEPARATORS = frozenset({";", "&&", "||", "|", "|&", "&", "\n"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash"})
 WRAPPERS = frozenset(
@@ -144,6 +148,7 @@ class ShellWord:
     value: str
     opaque: bool = False  # holds an expansion whose value is unknown before execution
     glob: bool = False  # holds an unquoted *, ? or [
+    alternatives: tuple[str, ...] = ()  # literal alternatives, inspected only as path operands
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,8 +258,9 @@ def _backtick_end(text: str, start: int) -> int:
 
 
 class _Lexer:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, path_braces: bool) -> None:
         self.text = text
+        self.path_braces = path_braces
         self.i = 0
         self.tokens: list[_Op | _Word] = []
 
@@ -274,7 +280,7 @@ class _Lexer:
                 self.i = len(text) if end < 0 else end
             elif char in ";&|<>()":
                 self._operator("")
-            else:
+            elif not self._literal_brace_path():
                 self._word()
         return self.tokens
 
@@ -295,6 +301,19 @@ class _Lexer:
                 self.tokens.append(_Op(op, fd))
                 return
         raise Unsupported(f"operator at {self.i}")  # pragma: no cover - every metacharacter is listed
+
+    def _literal_brace_path(self) -> bool:
+        brace = _BRACE_PATH.match(self.text, self.i) if self.path_braces else None
+        if brace is None:
+            return False
+        prefix, choices, suffix = brace.groups()
+        alternatives = tuple(prefix + choice + suffix for choice in choices.split(","))
+        if any(path.startswith("-") for path in alternatives):
+            raise Unsupported("brace alternatives can be parsed as options")
+        raw = brace.group()
+        self.tokens.append(_Word(ShellWord(raw, alternatives=alternatives), raw, ()))
+        self.i = brace.end()
+        return True
 
     def _word(self) -> None:
         text = self.text
@@ -450,13 +469,14 @@ def _segments(tokens: list[_Op | _Word]) -> list[_Segment]:
 
 
 class _Parser:
-    def __init__(self) -> None:
+    def __init__(self, *, path_braces: bool) -> None:
         self.commands: list[SimpleCommand] = []
+        self.path_braces = path_braces
 
     def line(self, text: str, depth: int) -> None:
         if depth > MAX_DEPTH:
             raise Unsupported("nesting deeper than MAX_DEPTH")
-        for segment in _segments(_Lexer(text).run()):
+        for segment in _segments(_Lexer(text, path_braces=self.path_braces).run()):
             self._segment(segment, depth)
 
     def _segment(self, segment: _Segment, depth: int) -> None:
@@ -468,7 +488,7 @@ class _Parser:
                 continue
             if target.word.opaque:
                 raise Unsupported("unresolved redirect target")
-            if target.word.glob:
+            if target.word.glob or target.word.alternatives:
                 raise Unsupported("glob in redirect target")
             if op.text in _WRITE_REDIRECTS or op.text == ">&":
                 writes.append(target.word.value)
@@ -488,7 +508,9 @@ class _Parser:
             raise Unsupported(f"compound keyword {words[0].raw!r}")
         argv = [word.word for word in words]
         wrappers, stripped, env_assignments, chdirs = _strip_wrappers(argv)
-        if stripped and stripped[0].opaque:
+        if wrappers and any(word.alternatives for word in argv):
+            raise Unsupported("brace alternatives in a wrapped command")
+        if stripped and (stripped[0].opaque or stripped[0].alternatives):
             raise Unsupported("unresolved command head")
         command = SimpleCommand(
             words=tuple(stripped),
@@ -665,9 +687,9 @@ def _skip_wrapper(
     return words[index + _WRAPPER_POSITIONALS.get(name, 0) :]
 
 
-def parse(command: str) -> ShellParse:
+def parse(command: str, *, path_braces: bool = False) -> ShellParse:
     """Every simple command of the line, nested bodies included, or the reason the line is unsupported."""
-    parser = _Parser()
+    parser = _Parser(path_braces=path_braces)
     try:
         parser.line(command, 0)
     except (Unsupported, IndexError) as error:

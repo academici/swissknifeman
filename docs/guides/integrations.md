@@ -177,6 +177,47 @@ it cannot determine, such as a computed `find -delete` selection. The hook check
 native file operations and recognized shell operands before execution. The client
 sandbox remains responsible for confining running programs and their children.
 
+The session-start hook reports a private scratch directory for the linked project.
+Use its absolute path for temporary files, for example
+`mktemp /path/from/session-start/skm-XXXXXX`. File permissions in this directory
+follow the selected profile and its `tmp` restrictions. A plain `ls /tmp` lists the
+shared directory and `ls -ld /tmp/name` checks a direct entry. File contents and
+changes still require an allowed root. Nonrecursive `ls` listings of standard
+system library directories use the profile's read-only `safe_dir` scope.
+On Linux, `ls -d /sys/fs/cgroup` checks the cgroup directory itself.
+
+The hook checks each literal path in reads and searches such as
+`cat src/{first,second}.txt`. A leading block of build exports such as
+`export CARGO_TARGET_DIR="$PWD/target"` can refer to the current directory and
+earlier build path exports. The hook checks these paths using the same read and
+write policy as other project files.
+
+The built-in `project-full-access` and `workspace-contained` profiles support
+`git fetch origin main` and `git ls-remote --heads origin main` against the
+repository registered for the current checkout. Use the actual remote name in
+place of `origin`. An `&&` chain may combine one such Git command with local
+`git status`, `git rev-parse` or `git branch --list` calls. The hook reads Git's
+effective fetch URL, checks it against the registered repository, and applies
+the network limits to its hostname and port.
+The default network ceiling admits that destination for these Git reads only.
+Explicit allowlists, including an empty one, network mode `none`, and restrictions
+still apply. Fetches that may recurse into submodules require
+`--no-recurse-submodules`. Commands that change Git routing through shell
+wrappers or runtime options do not receive the registered-remote grant. As with
+other native hooks, network checks cover the destination known before execution.
+DNS, SSH routing, HTTP redirects and subprocess egress remain under the client's
+network isolation.
+
+With the built-in `project-full-access` profile, interactive agents can use
+`git rm` on explicit checkout paths and push branches to the verified project
+remote. For example, `git push -u origin feature` sets up tracking for subsequent
+`git push` calls. Explicit network and external-effect limits, operation
+restrictions, and approval requirements continue to apply. Force pushes, remote
+branch deletion, mirrors, and bulk push flags are blocked by the interactive
+guards. Unattended pushes continue to use SKM intents. When review or changelog
+checks apply, stage changes and commit in separate shell calls so the hook can
+inspect the index the commit will use.
+
 `integrations.permission_profile` still controls projected client permissions.
 `observe` also forces read-only hook policy, and `trusted_full_access` retains its
 host opt-in for the client and grants no additional hook file access. The hook

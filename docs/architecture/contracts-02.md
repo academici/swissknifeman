@@ -330,6 +330,7 @@
 | `src/skm/modules/integrations/host/observe.py` | observe, observe_path, CheckoutFs binding/lock/journal/pre-image helpers | P10.01.c |
 | `src/skm/modules/integrations/host/plan_projection.py` | PlanProjectionOperation | P00.04.e → P10.01.c |
 | `src/skm/modules/integrations/host/safe_dirs.py` | evaluate_safe_dirs | P02.04 (SKM-0.2.0) |
+| `src/skm/modules/policy/domain/build_env.py` | Resolve literal build environment paths for interactive shell preflight | P02.04 (SKM-0.2.0) |
 | `src/skm/modules/integrations/host/sync_projections.py` | sync, untrack; sync and untrack host operation specs | P10.01.c → I-09.1 |
 | `src/skm/modules/integrations/host/registry.py` | HOST_OPERATIONS | P00.04.e → P10.01.c → P10.07 → P10.08.b → P10.05.a → P13.03.c |
 | `src/skm/modules/integrations/host/remove_projection.py` | RemoveProjectionOperation | P00.04.e → P10.01.c |

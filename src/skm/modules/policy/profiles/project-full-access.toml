@@ -2,19 +2,22 @@
 schema = "urn:skm:policy:profile:v1"
 id = "project-full-access"
 version = "1.0.0"
-description = "File access inside the project checkout, independent of file origin."
+description = "File access inside the project checkout and project scratch directory."
 requires_host_flag = false
 allowed_isolation = ["worktree", "landlock", "container"]
 
 [fs.read]
 allow = [
   { scope = "worktree", pattern = "**" },
+  { scope = "tmp", pattern = "**" },
+  { scope = "safe_dir", pattern = "**" },
 ]
 deny = []
 
 [fs.write]
 allow = [
   { scope = "worktree", pattern = "**" },
+  { scope = "tmp", pattern = "**" },
 ]
 deny = []
 

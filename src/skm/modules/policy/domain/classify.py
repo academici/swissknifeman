@@ -10,7 +10,6 @@ by the isolation profile, never by this text analysis (§§5.2, 5.2a).
 from __future__ import annotations
 
 import posixpath
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -18,7 +17,7 @@ from . import command_classes as cc
 from .calls import FileDelete, FileEdit, FileRead, FileWrite, RunCommand, ToolCall, WebAccess
 from .git_guard import fallback_hits, judge, split_globals
 from .glob_overlap import glob_overlap
-from .network import FORGE_API_HOSTS, REGISTRY_HOSTS
+from .network import FORGE_API_HOSTS, REGISTRY_HOSTS, client_option, parse_url
 from .operations import OperationHit, OperationName, PathFacts, PathOrigin, TaskAuthority
 from .paths import PathScope, ScopeRoots, classify_path, glob_match
 from .repo_commands import forge_write, gh_api_read, git_dir_change, remote_operand
@@ -36,9 +35,6 @@ _ORIGIN_OPERATIONS = {
     PathOrigin.FOREIGN_UNTRACKED: OperationName.DELETE_FOREIGN_UNTRACKED,
     PathOrigin.GIT_INTERNAL: OperationName.MODIFY_GIT_DIR,
 }
-_URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
-_SCP_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9-]+):(?!/)")
-_DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21, "ssh": 22, "git": 9418, "ws": 80, "wss": 443}
 _VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "cp": frozenset({"-t", "--target-directory", "-S", "--suffix"}),
     "mv": frozenset({"-t", "--target-directory", "-S", "--suffix"}),
@@ -148,26 +144,7 @@ class Classification:
     asks: tuple[tuple[str, str], ...] = ()  # (rule, reason)
     reads: tuple[str, ...] = ()
     deletions: tuple[str, ...] = ()
-
-
-def parse_url(url: str) -> tuple[str, int | None] | None:
-    """Host and effective port of a URL (``scheme://[user@]host[:port]/…``) or an scp-like git address."""
-    match = _URL_RE.match(url)
-    if match is None:
-        scp = _SCP_RE.match(url)
-        return None if scp is None else (scp.group(1).lower(), 22)
-    scheme = url[: match.end() - 3].lower()
-    authority = url[match.end() :].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
-    authority = authority.rsplit("@", 1)[-1]
-    if authority.startswith("["):
-        host, _, rest = authority[1:].partition("]")
-        port_text = rest[1:] if rest.startswith(":") else ""
-    else:
-        host, _, port_text = authority.partition(":")
-    if not host:
-        return None
-    port = int(port_text) if port_text.isdigit() else _DEFAULT_PORTS.get(scheme)
-    return host.lower(), port
+    listings: tuple[tuple[str, bool], ...] = ()  # resolved ls operands and whether -d was used
 
 
 def base_cwd(roots: ScopeRoots) -> str:
@@ -237,6 +214,7 @@ class _Collector:
     asks: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     reads: list[str] = field(default_factory=list[str])
     deletions: list[str] = field(default_factory=list[str])
+    listings: list[tuple[str, bool]] = field(default_factory=list[tuple[str, bool]])
 
     def result(self) -> Classification:
         return Classification(
@@ -247,6 +225,7 @@ class _Collector:
             tuple(dict.fromkeys(self.asks)),
             tuple(dict.fromkeys(self.reads)),
             tuple(dict.fromkeys(self.deletions)),
+            tuple(dict.fromkeys(self.listings)),
         )
 
     def hit(self, operation: OperationName, subject: str, detail: str, path: str | None = None) -> None:
@@ -432,7 +411,7 @@ class _Shell:
                 pattern = operands[0]
         for word in command.words[1:]:
             value = word.value
-            if word.opaque:
+            if word.opaque or (word.alternatives and command.head not in cc.FILE_READ_HEADS | {"rg"}):
                 self.unresolved(value or command.head)
                 continue
             if value.startswith("-") or not value:
@@ -464,18 +443,41 @@ class _Shell:
         head = command.head
         if head in cc.FILE_READ_HEADS:
             operands, _ = _options_split(command.words[1:], frozenset())
+        elif head == "rg":
+            operands, options = _options_split(command.words[1:], cc.RG_VALUE_OPTIONS)
+            if {"--pre", "--follow", "-L"} & options.keys():
+                self.unresolved("rg preprocessing or symlink traversal")
+            for name in ("--ignore-file", "-f", "--file"):
+                if name in options:
+                    self._read_operand(ShellWord(options[name]), head)
+            if (
+                not ({"--files", "-e", "--regexp", "-f", "--file"} & options.keys())
+                and "--files" not in command.argv
+            ):
+                operands = operands[1:]
+            operands = operands or [ShellWord(".")]
         elif head in {"cp", "mv", "install"}:
             operands, options = _options_split(command.words[1:], _VALUE_OPTIONS[head])
             if not ({"-t", "--target-directory"} & options.keys()):
                 operands = operands[:-1]
         else:
             return
+        if any(word.alternatives and word not in operands for word in command.words[1:]):
+            self.unresolved(f"brace alternatives outside {head} path operands")
+        flags = cc.ls_metadata_flags(command.argv) if not (command.wrappers or command.assignments) else None
         for word in operands:
-            if word.value != "-":
-                for path in self._paths(word):
-                    if not self.c.facts.is_null_device(path):
-                        self.c.read(path, f"operand of {head}")
-                        self.c.reads.append(path)
+            self._read_operand(word, head, directory_only=None if flags is None else "d" in flags)
+
+    def _read_operand(self, word: ShellWord, head: str, *, directory_only: bool | None = None) -> None:
+        if word.value == "-":
+            return
+        for path in self._paths(word):
+            if not self.c.facts.is_null_device(path):
+                self.c.read(path, f"operand of {head}")
+                if directory_only is None:
+                    self.c.reads.append(path)
+                else:
+                    self.c.listings.append((path, directory_only))
 
     def _deletes(self, command: SimpleCommand) -> None:
         head, words = command.head, command.words
@@ -490,11 +492,15 @@ class _Shell:
             operands, _ = _options_split(words[1:], frozenset({"-n", "--iterations", "-s", "--size"}))
         elif head == "git":
             _, sub, args = split_globals(command.argv[1:])
-            if sub == "rm" and "--cached" not in args:
-                if self.c.inspect_shell_paths:
-                    # Git pathspecs are evaluated against the index and Git's selected checkout.
+            if sub == "rm":
+                if self.c.inspect_shell_paths and not self.c.roots.git_rm:
                     self.c.hit(_DISCARD, command.text, "git rm needs Git discard authority")
-                operands, _ = _options_split(words[len(words) - len(args) :], frozenset[str]())
+                operands, options = _options_split(words[len(words) - len(args) :], frozenset[str]())
+                if "--cached" in options:
+                    if self.c.inspect_shell_paths:
+                        for word in operands:
+                            self._write(word, "git rm --cached operand")
+                    return
         elif head == "mv":
             moved, options = _options_split(words[1:], _VALUE_OPTIONS["mv"])
             target = options.get("-t", options.get("--target-directory"))
@@ -532,6 +538,9 @@ class _Shell:
         if path is None:
             self.unresolved(word.value)
             return ()
+        if word.alternatives:
+            # A shell with brace expansion disabled uses the original literal.
+            return (path, *(self.c.facts.resolve(item, self.cwd or "/") for item in word.alternatives))
         if not word.glob:
             return (path,)
         expanded = self.c.facts.expand(word.value, self.cwd or "/")
@@ -555,6 +564,13 @@ class _Shell:
         self.c.write(path, detail)
 
     def _writes(self, command: SimpleCommand) -> None:
+        if self.c.inspect_shell_paths and command.head == "mktemp":
+            args = [word for word in command.words[1:] if word.value not in {"-d", "--directory", "--"}]
+            if len(args) != 1 or args[0].value.startswith("-"):
+                self.unresolved("mktemp needs an explicit template inside an allowed directory")
+            else:
+                self._write(args[0], "mktemp template")
+            return
         for word in _write_operands(command):
             self._write(word, f"{command.head} operand")
 
@@ -621,7 +637,11 @@ class _Shell:
                 break
         if head == "git":
             _, sub, args = split_globals(argv[1:])
-            if sub in cc.GIT_NETWORK_SUBCOMMANDS or (sub == "submodule" and "update" in args):
+            if (
+                sub in cc.GIT_NETWORK_SUBCOMMANDS
+                or (sub == "submodule" and "update" in args)
+                or (sub == "push" and self.c.roots.git_read_target is not None)
+            ):
                 self._git_targets(tuple(arg for arg in args if not arg.startswith("-")), text)
         if head in FORGE_API_HOSTS:
             variable = "GH_HOST" if head == "gh" else "GITLAB_HOST"
@@ -658,7 +678,7 @@ class _Shell:
             if word.value == "--":
                 literal = True
                 continue
-            option, attached = _client_option(word.value, values | urls | hidden, urls | hidden)
+            option, attached = client_option(word.value, values | urls | hidden, urls | hidden)
             if not option:
                 continue
             if attached is None:
@@ -692,6 +712,10 @@ class _Shell:
         self.c.network.extend(NetworkTarget(host, port, text) for host, port in found)
 
     def _git_targets(self, positionals: tuple[str, ...], text: str) -> None:
+        if self.c.roots.git_read_target is not None:
+            host, port = self.c.roots.git_read_target
+            self.c.network.append(NetworkTarget(host, port, text))
+            return
         found = [parsed for value in positionals if (parsed := parse_url(value)) is not None]
         if found:
             self.c.network.extend(NetworkTarget(host, port, text) for host, port in found)
@@ -700,23 +724,6 @@ class _Shell:
         if not remotes:
             self.c.network.append(NetworkTarget(None, None, text))
         self.c.network.extend(NetworkTarget(host, None, text) for host in remotes)
-
-
-def _client_option(value: str, takes_value: frozenset[str], first: frozenset[str]) -> tuple[str, str | None]:
-    """``(option, attached value)`` of a client word that takes a value (``""``: a flag). A long name that
-    abbreviates a destination option of ``first`` (wget and httpie accept abbreviations) counts as that
-    option; an unknown option consumes nothing, so its value is judged as a destination."""
-    if value.startswith("--"):
-        name, sep, rest = value.partition("=")
-        if name not in takes_value and not name.startswith("--expand-"):
-            name = next((option for option in sorted(first) if len(name) > 2 and option.startswith(name)), "")
-            if not name:
-                return "", None
-        return name, rest if sep else None
-    for index, letter in enumerate(value[1:], start=2):
-        if "-" + letter in takes_value:
-            return "-" + letter, value[index:] or None
-    return "", None
 
 
 def _destination(word: ShellWord, text: str) -> NetworkTarget:

@@ -440,6 +440,7 @@ def evaluate(args: argparse.Namespace, stdin: Any, context: Any, *, live: bool =
             },
             payload_size=len(raw),
             live=live,
+            git_environment=getattr(args, "git_environment", None),
         ),
     )
 

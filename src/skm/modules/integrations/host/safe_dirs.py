@@ -54,6 +54,14 @@ class _GitCommandFacts:
 _NO_GIT_FACTS = _GitCommandFacts()
 
 
+def _skill_roots(state: HookState) -> tuple[str, ...]:
+    return tuple(
+        path
+        for suffix in (".codex/plugins/cache", ".codex/skills", ".agents/skills")
+        if (path := posixpath.join(state.home, suffix)) == state.resolve(path, "/")
+    )
+
+
 def _git_read_args(command: str) -> _GitTransport | None:
     words = command.split()
     if len(words) < 2 or words[0] != "git" or words[1] not in _GIT_READ_FLAGS:
@@ -213,7 +221,8 @@ def _safe_files(
     if not event.paths:
         return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
     resolved = {path: state.resolve(path, cwd) for path in event.paths}
-    allowed = tuple(path.rstrip("/") + "/" for path in (root, tmp) if path is not None)
+    extra = _skill_roots(state) if event.tool_name == "read" and not event.file_operations else ()
+    allowed = tuple(path.rstrip("/") + "/" for path in (root, tmp, *extra) if path is not None)
     if not all(path.startswith(allowed) for path in resolved.values()):
         return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
     violation = safe_dirs_violation((*event.paths, *resolved.values()), ())
@@ -266,12 +275,14 @@ def _check_calls(
     ):
         return replace(context, safe_verdict="deny", safe_reason="requires_intent")
     authority = task_authority_from_view({"capabilities": policy.get("capabilities", [])})
+    # Client-installed skill instructions live outside project checkouts. Resolve each
+    # fixed root before granting read-only access and reject redirected roots.
     roots = ScopeRoots(
         {mount: root},
         None,
         tmp,
         state.home,
-        (),
+        _skill_roots(state),
         (),
         frozenset(),
         git.target,

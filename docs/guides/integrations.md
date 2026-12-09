@@ -201,6 +201,9 @@ shared directory and `ls -ld /tmp/name` checks a direct entry. File contents and
 changes still require an allowed root. Nonrecursive `ls` listings of standard
 system library directories use the profile's read-only `safe_dir` scope.
 On Linux, `ls -d /sys/fs/cgroup` checks the cgroup directory itself.
+Installed client skills in `~/.codex/plugins/cache`, `~/.codex/skills`, and
+`~/.agents/skills` use the same read-only scope. Resolved links outside these
+directories remain subject to their own path scope.
 
 The hook checks each literal path in reads and searches such as
 `cat src/{first,second}.txt`. A leading block of build exports such as

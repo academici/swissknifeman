@@ -69,7 +69,7 @@ def git_read_url(
 def _network_config_allowed(
     entries: list[tuple[str, str]], remote: str, *, fetch: bool, no_recurse: bool
 ) -> bool:
-    allowed_remote_keys = {"url", "pushurl", "push", "fetch", "tagopt"}
+    allowed_remote_keys = {"url", "pushurl", "push", "fetch", "tagopt", "gh-resolved"}
     remote_prefix = f"remote.{remote}."
     fetch_map = re.compile(r"\+?refs/heads/([A-Za-z0-9._/-]+|\*):refs/remotes/" + re.escape(remote) + r"/\1")
     for key, value in entries:

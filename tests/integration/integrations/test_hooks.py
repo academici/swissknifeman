@@ -498,8 +498,16 @@ def test_native_interactive_worktree_add_keeps_project_boundaries(
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)
-def test_native_interactive_push_and_git_rm(hook_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_interactive_push_and_git_rm(
+    hook_env: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     root = hook_env.checkout_dir
+    state = hook_env.ctx.gateways.get(HookState)
+    monkeypatch.setattr(state, "home", str(tmp_path))
+    skill = tmp_path / ".codex/plugins/cache/vendor/tool/1/skill/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("instructions")
+    (tmp_path / "private.txt").write_text("private")
     git(root, "branch", "-M", "feature")
     git(root, "remote", "add", "origin", "https://github.com/org/skm.git")
     git(root, "config", "branch.feature.remote", "origin")
@@ -524,6 +532,9 @@ def test_native_interactive_push_and_git_rm(hook_env: Any, monkeypatch: pytest.M
         for invocation in guards.values():
             invocation.environ = environ
         check("git push -u origin feature", 0)
+        check(f"cat {skill}", 0, "security.safe_dirs")
+        check(f"echo changed > {skill}", 2, "security.safe_dirs")
+        check(f"cat {tmp_path}/private.txt", 2, "security.safe_dirs")
         check("git push -u origin HEAD", 0)
         check("git push origin HEAD:refs/heads/topic", 0)
         check(f"git push origin {git(root, 'rev-parse', 'HEAD')}:refs/heads/topic", 0)

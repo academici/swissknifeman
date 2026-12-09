@@ -62,6 +62,15 @@ def _skill_roots(state: HookState) -> tuple[str, ...]:
     )
 
 
+def _project_full_files(policy: dict[str, Any]) -> bool:
+    sources = policy.get("permissions", {}).get("sources", [])
+    return "interactive-project-full-files" in sources
+
+
+def _protected_path(path: str, root: str, allow_env: bool) -> bool:
+    return protected_env_path(path) and not (allow_env and path.startswith(root.rstrip("/") + "/"))
+
+
 def _git_read_args(command: str) -> _GitTransport | None:
     words = command.split()
     if len(words) < 2 or words[0] != "git" or words[1] not in _GIT_READ_FLAGS:
@@ -173,8 +182,9 @@ def evaluate_safe_dirs(  # noqa: PLR0913 - explicit policy and verified checkout
         return deny("HOOK_COMMAND_INVALID")
     # Shell arguments may embed a destination in the value of an option or assignment.
     operands = (*words, *(word.partition("=")[2] for word in words if "=" in word))
-    resolved = tuple(state.resolve(path, cwd) for path in dict.fromkeys(operands) if path)
-    violation = safe_dirs_violation((*operands, *resolved), words)
+    allow_env = _project_full_files(policy)
+    guarded = tuple(path for path in operands if _protected_path(state.resolve(path, cwd), root, allow_env))
+    violation = safe_dirs_violation(guarded, words)
     if violation:
         return deny(*violation)
     git_target = None
@@ -225,7 +235,9 @@ def _safe_files(
     allowed = tuple(path.rstrip("/") + "/" for path in (root, tmp, *extra) if path is not None)
     if not all(path.startswith(allowed) for path in resolved.values()):
         return replace(context, safe_verdict="deny", safe_reason="HOOK_PATH_INVALID")
-    violation = safe_dirs_violation((*event.paths, *resolved.values()), ())
+    allow_env = _project_full_files(policy)
+    guarded = tuple(path for path in resolved.values() if _protected_path(path, root, allow_env))
+    violation = safe_dirs_violation(guarded, ())
     if violation:
         return replace(context, safe_verdict="deny", safe_reason=violation[0], safe_message=violation[1])
     file_calls = {"edit": FileEdit, "write": FileWrite, "read": FileRead, "delete": FileDelete}
@@ -297,6 +309,7 @@ def _check_calls(
         system_directory_entries=("/sys/fs/cgroup",),
         git_rm=git.remove,
         git_worktree_destination=git.worktree_destination,
+        project_full_files=_project_full_files(policy),
     )
     facts = state.facts(root, tmp=tmp)
     for call in calls:
@@ -307,7 +320,7 @@ def _check_calls(
             facts=facts,
             authority=authority,
             mode=EnforcementMode.INTERACTIVE,
-            protected_path=protected_env_path,
+            protected_path=lambda path: _protected_path(path, root, roots.project_full_files),
         )
         if isinstance(result, Deny):
             message = None

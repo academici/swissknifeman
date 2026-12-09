@@ -177,8 +177,8 @@ skm config set policy.interactive.profile project-full-access --scope project --
 skm config set policy.interactive.profile workspace-contained --scope project --yes
 ```
 
-`project-full-access` allows ordinary file reads, creation, edits and deletions in the
-bound checkout, including tracked, untracked and ignored files and build directories.
+`project-full-access` allows file reads, creation, edits and deletions in the
+bound checkout, including secret files, tracked, untracked and ignored files and build directories.
 `workspace-contained` requires trusted provenance or task authority for the corresponding
 deletion operations. Interactive hooks treat file origins as unknown, so this profile
 rejects deletions when ownership cannot be proved.
@@ -187,7 +187,7 @@ In strict mode, the hook checks resolved paths against the bound checkout. It pr
 the checkout root from deletion, reserves `.skm/` and legacy `.swissknifeman/` for SKM
 and blocks direct changes to Git metadata.
 Deleting a directory also checks its contents against protected paths and write
-restrictions. Secret-file rules, Git discard and push rules, and the other hook
+restrictions. The `workspace-contained` profile protects secret files. Git discard and push rules and other hook
 surfaces continue to apply. Give the hook explicit paths for deletions whose targets
 it cannot determine, such as a computed `find -delete` selection. The hook checks
 native file operations and recognized shell operands before execution. The client

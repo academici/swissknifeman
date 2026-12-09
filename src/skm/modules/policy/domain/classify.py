@@ -270,6 +270,8 @@ class _Collector:
         self._secret(path, path, detail)
 
     def _secret(self, path: str, subject: str, detail: str) -> None:
+        if self.roots.project_full_files and classify_path(path, self.roots).scope is PathScope.WORKTREE:
+            return
         if _secret_path(path, self.roots.home):
             self.hit(OperationName.SECRETS_ACCESS, subject, f"K12 {detail}")
 

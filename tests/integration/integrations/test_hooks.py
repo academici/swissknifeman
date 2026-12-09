@@ -351,7 +351,7 @@ def test_codex_safe_dirs_respects_project_capability_and_cache(
     setting("instance", allowed, [])
     assert run(env.ctx, req, live=True)["verdict"] == "deny"
     setting("instance", allowed, ["docker_socket"])
-    for command in ("cat .env", "rm -rf ../outside", "php artisan db:wipe"):
+    for command in ("rm -rf ../outside", "php artisan db:wipe"):
         result = run(
             env.ctx, request(env, surface="security.safe_dirs", command=command, target="codex"), live=True
         )
@@ -380,9 +380,14 @@ def test_codex_patch_command_still_blocks_managed_paths(hook_env: Any) -> None:
     }
     assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
     req["surface"] = "security.safe_dirs"
-    for path in ("../outside", ".env", ".git/config", ".skm/project.json"):
+    for path in ("../outside", ".git/config", ".skm/project.json"):
         req["payload"]["tool_input"]["command"] = f"*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch"
         assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: .env\n+x\n*** End Patch"
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "none"
+    set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+    assert run(hook_env.ctx, req, live=True)["verdict"] == "deny"
+    set_hook_setting(hook_env, "policy.interactive.profile", "project-full-access")
     req["payload"]["tool_input"]["command"] = "*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"
     assert run(hook_env.ctx, req, live=True)["verdict"] == "none"
 
@@ -485,7 +490,7 @@ def test_native_interactive_worktree_add_keeps_project_boundaries(
         check("git worktree add --detach ../outside HEAD", 2)
         check("git worktree add --detach .git/linked HEAD", 2)
         check("git worktree add --detach .skm/linked HEAD", 2)
-        check("git worktree add --detach .env HEAD", 2)
+        check("git worktree add --detach .env HEAD", 0)
         check("git worktree add --force --detach build/linked HEAD", 2)
         check("git worktree add -B topic build/linked HEAD", 2)
         check("git worktree add --detach build/linked HEAD && git reset --hard", 2)
@@ -557,7 +562,7 @@ def test_native_interactive_push_and_git_rm(
         check("git rm -rf src", 0)
         check("git rm -- ':(top)src/app.py'", 2, "security.safe_dirs")
         check("git rm -- .git/config", 2, "security.safe_dirs")
-        check("git rm -- .env", 2, "security.safe_dirs")
+        check("git rm -- .env", 0, "security.safe_dirs")
         check("git rm -- ../outside", 2, "security.safe_dirs")
         set_hook_setting(hook_env, "policy.ceiling.external_effects", ["git_commit"], level="workspace")
         check("git push origin feature", 2)
@@ -589,7 +594,7 @@ def test_native_interactive_build_and_literal_paths(hook_env: Any, monkeypatch: 
             ("rg -l 'one|two' src/{app,other}.py | head -80", 0),
             ("cat src/{app.py,foreign}", 2),
             ("cat src/{app.py,../../outside}", 2),
-            ("cat src/{app.py,.env}", 2),
+            ("cat src/{app.py,.env}", 0),
             ("cat src/{app.py,$OTHER}", 2),
             ("touch src/{app.py,other.py}", 2),
             ("cat src/app.py > src/{app.py,other.py}", 2),
@@ -619,7 +624,7 @@ def test_native_interactive_build_and_literal_paths(hook_env: Any, monkeypatch: 
             ('export CARGO_TARGET_DIR="$PWD/../outside"', 2),
             ('export LD_LIBRARY_PATH="$OTHER_PATH"', 2),
             ('export CARGO_TARGET_DIR="$PWD/.git"', 2),
-            ('export PKG_CONFIG_PATH="$PWD/.env"', 2),
+            ('export PKG_CONFIG_PATH="$PWD/.env"', 0),
             ('export CARGO_TARGET_DIR="$(pwd)/target"', 2),
         ):
             invocation.payload["tool_input"]["command"] = command
@@ -679,7 +684,16 @@ def test_native_interactive_remote_and_temporary_files(
         check("rg --files /tmp", 2)
         check("mktemp /tmp/skm-XXXXXX", 2)
         check("curl https://github.com/org/skm.git", 2)
+        check("cat .env", 0)
+        check("cat ../outside/.env", 2)
+        check("echo x > .env", 0)
+        set_hook_setting(
+            hook_env,
+            "policy.restrictions",
+            [{"fs": {"read": {"deny": [{"scope": "worktree", "pattern": ".env"}]}}}],
+        )
         check("cat .env", 2)
+        set_hook_setting(hook_env, "policy.restrictions", [])
         check("echo x > .git/config", 2)
         check("git reset --hard", 2)
         check("git push --force origin main", 2)
@@ -707,6 +721,7 @@ def test_native_interactive_remote_and_temporary_files(
         set_hook_setting(hook_env, "policy.interactive.profile", "read-only")
         check("git ls-remote origin", 2)
         set_hook_setting(hook_env, "policy.interactive.profile", "workspace-contained")
+        check("cat .env", 2)
         check("git ls-remote origin", 0)
         set_hook_setting(hook_env, "policy.ceiling.network", "none", level="instance")
         check("git ls-remote origin", 2)
@@ -879,7 +894,6 @@ def test_interactive_full_access_keeps_checkout_boundaries_and_path_restrictions
         "cat < ../outside/file",
         "rm -rf .",
         "rm -rf dev",
-        "rm -rf build",
         "rm -rf .skm",
         "rm -rf .swissknifeman",
         "rm alias-state/project.json",

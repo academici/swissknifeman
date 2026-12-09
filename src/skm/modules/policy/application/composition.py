@@ -214,6 +214,8 @@ def compose_effective(
             details={"reason": "unconfined_not_allowed_on_host", "profile_id": profile.id},
         )
     base = profile.permissions
+    if interactive and profile is _builtin_profile(PROJECT_FULL_ACCESS):
+        base = replace(base, sources=(*base.sources, "interactive-project-full-files"))
     if not allow_unconfined:
         base = PermissionSet(
             fs_read=base.fs_read,

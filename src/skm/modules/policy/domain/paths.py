@@ -100,6 +100,7 @@ class ScopeRoots:
     system_directory_entries: tuple[str, ...] = ()  # interactive ls -d of these exact paths
     git_rm: bool = False  # a verified native checkout with literal git rm paths
     git_worktree_destination: str | None = None  # resolved destination of a verified worktree add
+    project_full_files: bool = False  # interactive full-access profile, within the verified checkout
 
 
 @lru_cache(maxsize=1024)
